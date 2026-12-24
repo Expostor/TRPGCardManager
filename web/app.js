@@ -98,6 +98,9 @@ const webApiProxy = {
     window.open(`/api/download?${q.toString()}`, "_blank", "noopener");
     return { ok: true };
   },
+  async open_file(cardId) {
+    return this.open_card(cardId);
+  },
   async get_dir_signature() {
     return { sig: state.dirSignature || "web" };
   },
@@ -1041,7 +1044,10 @@ function openDetailDialog(cardId) {
     }
     if (Array.isArray(p.topSkills) && p.topSkills.length > 0) {
       const pills = p.topSkills
-        .map((sk) => `<span class="skill-pill">${escapeHtml(sk.name)} ${escapeHtml(sk.value)}</span>`)
+        .map(
+          (sk) =>
+            `<button type="button" class="skill-pill clickable" data-skill-roll="${escapeHtml(sk.name)}" data-skill-val="${escapeHtml(sk.value)}" title="点击模拟 COC 检定">${escapeHtml(sk.name)} ${escapeHtml(sk.value)}</button>`
+        )
         .join("");
       html += `<div class="skills-row">${pills}</div>`;
     }
@@ -1053,6 +1059,13 @@ function openDetailDialog(cardId) {
     }
     parsedBox.innerHTML = html;
     parsedBox.hidden = false;
+    parsedBox.querySelectorAll("[data-skill-roll]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sName = btn.dataset.skillRoll;
+        const sVal = parseInt(btn.dataset.skillVal, 10);
+        if (!Number.isNaN(sVal)) rollCocSkillCheck(sName, sVal);
+      });
+    });
     const copyBtn = document.getElementById("btn-copy-st-detail");
     if (copyBtn) {
       copyBtn.addEventListener("click", () => copyStCommand(cardId));
@@ -1078,6 +1091,14 @@ function openDetailDialog(cardId) {
   document.getElementById("hist-module-input").value = "";
   document.getElementById("hist-date-input").value = "";
   document.getElementById("hist-summary-input").value = "";
+  const logSel = document.getElementById("hist-log-select");
+  if (logSel) {
+    const logs = (state.library.cards || []).filter((c) => c.kind === "log");
+    logSel.innerHTML =
+      `<option value="">不关联 Log</option>` +
+      logs.map((l) => `<option value="${escapeHtml(l.id)}">📜 ${escapeHtml(l.displayName || l.fileName)}</option>`).join("");
+    logSel.value = "";
+  }
 
   document.getElementById("detail-dialog").showModal();
 }
@@ -1095,6 +1116,7 @@ function renderDraftHistory() {
           <span class="history-mod">${escapeHtml(h.module)}</span>
           ${h.date ? `<span class="history-date">${escapeHtml(h.date)}</span>` : ""}
           ${h.summary ? `<span class="history-sum">· ${escapeHtml(h.summary)}</span>` : ""}
+          ${h.logId ? `<button type="button" class="history-log-link" data-open-hist-log="${escapeHtml(h.logId)}">📜 阅读 Log</button>` : ""}
         </div>
         <button type="button" class="icon-mini-btn" data-del-hist="${idx}" title="删除这条记录">✕</button>
       </div>`
@@ -1105,6 +1127,14 @@ function renderDraftHistory() {
       const i = Number(btn.dataset.delHist);
       state.draftHistory.splice(i, 1);
       renderDraftHistory();
+    });
+  });
+  host.querySelectorAll("[data-open-hist-log]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const lid = btn.dataset.openHistLog;
+      const detailDlg = document.getElementById("detail-dialog");
+      if (detailDlg && detailDlg.open) detailDlg.close();
+      openLogReader(lid);
     });
   });
 }
@@ -2020,17 +2050,26 @@ function bindEvents() {
   });
 
   document.getElementById("btn-add-history").addEventListener("click", () => {
-    const mod = document.getElementById("hist-module-input").value.trim();
+    let mod = document.getElementById("hist-module-input").value.trim();
     const date = document.getElementById("hist-date-input").value.trim();
     const summary = document.getElementById("hist-summary-input").value.trim();
+    const logSel = document.getElementById("hist-log-select");
+    const logId = logSel ? logSel.value : "";
+    if (!mod && logId) {
+      const linked = (state.library.cards || []).find((c) => c.id === logId);
+      if (linked) mod = linked.displayName || linked.fileName;
+    }
     if (!mod) {
-      showToast("请先输入模组名称", true);
+      showToast("请先输入模组名称或选择关联 Log", true);
       return;
     }
-    state.draftHistory.unshift({ module: mod, date, summary });
+    const entry = { module: mod, date, summary };
+    if (logId) entry.logId = logId;
+    state.draftHistory.unshift(entry);
     document.getElementById("hist-module-input").value = "";
     document.getElementById("hist-date-input").value = "";
     document.getElementById("hist-summary-input").value = "";
+    if (logSel) logSel.value = "";
     renderDraftHistory();
   });
 
@@ -2077,8 +2116,10 @@ function bindEvents() {
     e.preventDefault();
     const targetId = state.renameTargetId;
     const newStem = document.getElementById("rename-stem-input").value.trim();
+    const syncChk = document.getElementById("rename-sync-display");
+    const syncDisplay = syncChk ? syncChk.checked : true;
     if (!targetId || !newStem) return;
-    const res = await api().rename_file(targetId, newStem);
+    const res = await api().rename_file(targetId, newStem, syncDisplay);
     if (res.ok) {
       state.library = res.library;
       document.getElementById("rename-dialog").close();
@@ -2413,10 +2454,181 @@ function bindEvents() {
       }
     }
   });
-  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, Update Check, and Mobile Drawer events
+  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, Update Check, Dice Roller, Backup, and Mobile Drawer events
   bindLanAndSmartUpload();
   bindOnboarding();
   bindUpdateChecker();
+  bindDiceAndBackup();
+}
+
+const diceHistory = [];
+
+function _randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function evaluateDiceExpr(rawExpr) {
+  const expr = String(rawExpr || "").trim().toLowerCase().replace(/\s+/g, "").replace(/×/g, "*");
+  if (!expr) return null;
+
+  // Bonus / Penalty dice: b1, b2, p1, p2
+  const bpMatch = expr.match(/^([bp])([1-3])?$/);
+  if (bpMatch) {
+    const isBonus = bpMatch[1] === "b";
+    const extra = Number(bpMatch[2] || 1);
+    const units = _randInt(0, 9);
+    const tensRolls = [];
+    for (let i = 0; i <= extra; i++) tensRolls.push(_randInt(0, 9));
+    const vals = tensRolls.map((t) => (t === 0 && units === 0 ? 100 : t * 10 + units));
+    const finalVal = isBonus ? Math.min(...vals) : Math.max(...vals);
+    const label = isBonus ? `奖励骰 b${extra}` : `惩罚骰 p${extra}`;
+    return {
+      expr: label,
+      total: finalVal,
+      detail: `${label}：候选 [${vals.join(", ")}] → 取 ${finalVal}`,
+    };
+  }
+
+  // Standard NdM(+/-/*K)
+  const stdMatch = expr.match(/^(\d{0,2})d(\d{1,4})([+\-*])?(\d{1,4})?$/);
+  if (!stdMatch) return null;
+  const count = Math.max(1, Math.min(50, Number(stdMatch[1] || 1)));
+  const sides = Math.max(2, Math.min(10000, Number(stdMatch[2])));
+  const op = stdMatch[3] || "";
+  const mod = Number(stdMatch[4] || 0);
+  const rolls = [];
+  for (let i = 0; i < count; i++) rolls.push(_randInt(1, sides));
+  const sum = rolls.reduce((a, b) => a + b, 0);
+  let total = sum;
+  if (op === "+") total = sum + mod;
+  else if (op === "-") total = sum - mod;
+  else if (op === "*") total = sum * mod;
+
+  const rollsStr = count > 1 ? `[${rolls.join("+")}]` : `${sum}`;
+  const tail = op ? ` ${op} ${mod}` : "";
+  return {
+    expr: `${count}d${sides}${op}${op ? mod : ""}`,
+    total,
+    detail: `${count}d${sides}${tail} = ${rollsStr}${tail} → ${total}`,
+  };
+}
+
+function recordDiceRoll(label, total, detail) {
+  diceHistory.unshift({ label, total, detail });
+  if (diceHistory.length > 30) diceHistory.pop();
+  const numEl = document.getElementById("dice-result-num");
+  const detEl = document.getElementById("dice-result-detail");
+  if (numEl) numEl.textContent = String(total);
+  if (detEl) detEl.textContent = detail;
+  renderDiceHistory();
+}
+
+function renderDiceHistory() {
+  const host = document.getElementById("dice-history-list");
+  if (!host) return;
+  if (diceHistory.length === 0) {
+    host.innerHTML = `<div class="mono-sub">暂无掷骰记录</div>`;
+    return;
+  }
+  host.innerHTML = diceHistory
+    .map(
+      (it) => `<div class="dice-hist-item">
+        <span>${escapeHtml(it.detail)}</span>
+        <span class="dice-hist-val">${escapeHtml(it.total)}</span>
+      </div>`
+    )
+    .join("");
+}
+
+function rollCocSkillCheck(skillName, skillVal) {
+  const r = _randInt(1, 100);
+  let verdict = "失败";
+  if (r <= 5 && r <= skillVal) verdict = "✨ 大成功！";
+  else if (r >= 96 && (skillVal < 50 || r === 100)) verdict = "💀 大失败！";
+  else if (r <= Math.floor(skillVal / 5)) verdict = "极难成功";
+  else if (r <= Math.floor(skillVal / 2)) verdict = "困难成功";
+  else if (r <= skillVal) verdict = "成功";
+  const detail = `【${skillName}】1d100 = ${r} / ${skillVal} → ${verdict}`;
+  recordDiceRoll(`${skillName} 检定`, r, detail);
+  showToast(`🎲 ${detail}`, verdict.includes("失败"));
+}
+
+function bindDiceAndBackup() {
+  const diceBtn = document.getElementById("btn-dice-roller");
+  if (diceBtn) {
+    diceBtn.addEventListener("click", () => {
+      renderDiceHistory();
+      document.getElementById("dice-dialog").showModal();
+    });
+  }
+  document.querySelectorAll("[data-dice-expr]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const res = evaluateDiceExpr(btn.dataset.diceExpr);
+      if (res) recordDiceRoll(res.expr, res.total, res.detail);
+    });
+  });
+  const diceForm = document.getElementById("dice-custom-form");
+  if (diceForm) {
+    diceForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("dice-expr-input");
+      const res = evaluateDiceExpr(inp.value);
+      if (!res) {
+        showToast("表达式格式不支持，试试 1d100、3d6*5、2d8+3 或 b1/p1", true);
+        return;
+      }
+      recordDiceRoll(res.expr, res.total, res.detail);
+    });
+  }
+  const clearBtn = document.getElementById("btn-dice-clear");
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      diceHistory.length = 0;
+      renderDiceHistory();
+    });
+  }
+  const copyLastBtn = document.getElementById("btn-dice-copy-last");
+  if (copyLastBtn) {
+    copyLastBtn.addEventListener("click", async () => {
+      if (!diceHistory.length) {
+        showToast("还没有掷骰结果可复制", true);
+        return;
+      }
+      const txt = diceHistory[0].detail;
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast("已复制最近一次掷骰结果");
+      } catch {
+        showToast(txt);
+      }
+    });
+  }
+
+  // Backup Export & Import
+  const expBtn = document.getElementById("btn-export-backup");
+  if (expBtn) {
+    expBtn.addEventListener("click", async () => {
+      const res = await api().export_backup_zip();
+      if (res && res.ok) {
+        showToast(`已导出档案备份：${res.path}`);
+      } else if (res && !res.cancelled) {
+        showToast(res.error || "导出备份失败", true);
+      }
+    });
+  }
+  const impBtn = document.getElementById("btn-import-backup");
+  if (impBtn) {
+    impBtn.addEventListener("click", async () => {
+      const res = await api().import_backup_zip();
+      if (res && res.ok) {
+        state.library = res.library;
+        renderAll();
+        showToast(`已成功还原：${res.summary}`);
+      } else if (res && !res.cancelled) {
+        showToast(res.error || "还原备份失败", true);
+      }
+    });
+  }
 }
 
 let latestUpdateResult = null;

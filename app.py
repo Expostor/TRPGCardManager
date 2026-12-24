@@ -594,6 +594,95 @@ class DesktopApi:
         webbrowser.open(clean)
         return {"ok": True}
 
+    def export_backup_zip(self) -> dict[str, Any]:
+        if not self._window:
+            return {"ok": False, "error": "窗口未就绪"}
+        from datetime import datetime
+        default_name = f"TRPGCardBox-backup-{datetime.now().strftime('%Y%m%d-%H%M')}.zip"
+        result = self._window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            save_filename=default_name,
+            file_types=("备份压缩包 (*.zip)",),
+        )
+        if not result:
+            return {"ok": False, "cancelled": True}
+        out_path = Path(result[0] if isinstance(result, (list, tuple)) else result)
+        if out_path.suffix.lower() != ".zip":
+            out_path = out_path.with_suffix(".zip")
+        try:
+            self.store.save_config()
+            self.store.save_meta()
+            self.store.save_achievements()
+            with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for fname in ("config.json", "metadata.json", "achievements.json"):
+                    fpath = self.store.data_dir / fname
+                    if fpath.exists():
+                        zf.write(fpath, arcname=fname)
+                covers_dir = self.store.data_dir / "custom_covers"
+                if covers_dir.exists():
+                    for cf in covers_dir.iterdir():
+                        if cf.is_file():
+                            zf.write(cf, arcname=f"custom_covers/{cf.name}")
+            return {"ok": True, "path": str(out_path)}
+        except Exception as exc:
+            return {"ok": False, "error": f"导出备份失败：{exc}"}
+
+    def import_backup_zip(self) -> dict[str, Any]:
+        if not self._window:
+            return {"ok": False, "error": "窗口未就绪"}
+        result = self._window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("备份压缩包 (*.zip)",),
+        )
+        if not result:
+            return {"ok": False, "cancelled": True}
+        in_path = Path(result[0] if isinstance(result, (list, tuple)) else result)
+        if not in_path.exists():
+            return {"ok": False, "error": "找不到所选备份文件"}
+        try:
+            with zipfile.ZipFile(in_path, "r") as zf:
+                names = set(zf.namelist())
+                if not (names & {"config.json", "metadata.json", "achievements.json"}):
+                    return {"ok": False, "error": "这不是有效的跑团人物卡管理器备份包"}
+                restored_parts: list[str] = []
+                if "metadata.json" in names:
+                    meta_obj = json.loads(zf.read("metadata.json").decode("utf-8"))
+                    if isinstance(meta_obj, dict):
+                        self.store.meta = meta_obj
+                        self.store.save_meta()
+                        restored_parts.append("卡片分类/标签/履历/撕卡")
+                if "achievements.json" in names:
+                    ach_obj = json.loads(zf.read("achievements.json").decode("utf-8"))
+                    if isinstance(ach_obj, dict):
+                        self.store.achievements = ach_obj
+                        self.store.save_achievements()
+                        restored_parts.append("成就记录")
+                if "config.json" in names:
+                    cfg_obj = json.loads(zf.read("config.json").decode("utf-8"))
+                    if isinstance(cfg_obj, dict):
+                        # Preserve current machine's existing folder paths if backup paths don't exist here
+                        for dir_key in ("sourceDir", "rulebookDir", "logDir", "artDir", "exportDir"):
+                            b_dir = str(cfg_obj.get(dir_key) or "").strip()
+                            if b_dir and not Path(b_dir).exists():
+                                cfg_obj.pop(dir_key, None)
+                        self.store.update_config(cfg_obj)
+                        restored_parts.append("个人档案与外观设置")
+                covers_dir = self.store.data_dir / "custom_covers"
+                covers_dir.mkdir(parents=True, exist_ok=True)
+                cover_cnt = 0
+                for nm in names:
+                    if nm.startswith("custom_covers/") and not nm.endswith("/"):
+                        safe_nm = Path(nm).name
+                        if safe_nm:
+                            (covers_dir / safe_nm).write_bytes(zf.read(nm))
+                            cover_cnt += 1
+                if cover_cnt:
+                    restored_parts.append(f"{cover_cnt} 张自定义封面/头像")
+            return {"ok": True, "summary": "、".join(restored_parts), "library": self.get_library()}
+        except Exception as exc:
+            return {"ok": False, "error": f"还原备份失败：{exc}"}
+
     def bind_window(self, window: webview.Window) -> None:
         self._window = window
 
@@ -760,7 +849,7 @@ class DesktopApi:
         except Exception as e:
             return {"ok": False, "error": f"导出失败：{e}"}
 
-    def rename_file(self, card_id: str, new_stem: str) -> dict[str, Any]:
+    def rename_file(self, card_id: str, new_stem: str, sync_display_name: bool = True) -> dict[str, Any]:
         root_dir, src, prefix = self._resolve_card_path(card_id)
         if not root_dir or not src:
             return {"ok": False, "error": "非法文件路径"}
@@ -775,7 +864,9 @@ class DesktopApi:
 
         new_name = f"{clean_stem}{src.suffix}"
         if new_name == src.name:
-            return {"ok": True, "newId": card_id, "library": scan_library(self.store)}
+            if sync_display_name:
+                self.store.update_card_meta(card_id, {"displayName": clean_stem})
+            return {"ok": True, "newId": card_id, "library": self.get_library()}
 
         dst = (src.parent / new_name).resolve()
         if dst.exists() and dst.name.lower() != src.name.lower():
@@ -790,7 +881,9 @@ class DesktopApi:
 
         new_id = f"{prefix}{dst.relative_to(root_dir).as_posix()}" if prefix else dst.name
         self.store.rename_key(card_id, new_id)
-        return {"ok": True, "newId": new_id, "library": scan_library(self.store)}
+        if sync_display_name:
+            self.store.update_card_meta(new_id, {"displayName": clean_stem})
+        return {"ok": True, "newId": new_id, "library": self.get_library()}
 
     def duplicate_file(self, card_id: str) -> dict[str, Any]:
         root_dir, src, prefix = self._resolve_card_path(card_id)

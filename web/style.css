@@ -2155,3 +2155,89 @@ body.web-mode .desktop-only {
   max-height: 240px;
   overflow-y: auto;
 }
+
+
+/* ==================== Dice Roller & Interactive Skill Pills ==================== */
+.skill-pill.clickable {
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.skill-pill.clickable:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-surface));
+}
+
+.history-log-link {
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.history-log-link:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.dice-result-hero {
+  padding: 18px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  text-align: center;
+}
+
+.dice-result-num {
+  font-size: 36px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.dice-result-detail {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.dice-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dice-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dice-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.dice-hist-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.dice-hist-val {
+  font-weight: 700;
+  color: var(--accent);
+}
