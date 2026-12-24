@@ -57,8 +57,63 @@ const state = {
   dragIds: [],
 };
 
+const LAN_TOKEN_KEY = "trpg_lan_token_v1";
+
+let isWebMode = false;
+let webAllowUpload = false;
+let lanAuthToken = sessionStorage.getItem(LAN_TOKEN_KEY) || "";
+let smartUploadQueue = []; // [{file, name, size, target, system, hint}]
+
+function _authHeaders(extra = {}) {
+  const h = { ...extra };
+  if (lanAuthToken) h["X-Auth-Token"] = lanAuthToken;
+  return h;
+}
+
+async function _webFetchJson(url, opts = {}) {
+  const resp = await fetch(url, {
+    ...opts,
+    headers: _authHeaders(opts.headers || {}),
+  });
+  const data = await resp.json().catch(() => ({ ok: false, error: `HTTP ${resp.status}` }));
+  if (resp.status === 401 && data.authRequired) {
+    openLanAuthDialog();
+  }
+  return data;
+}
+
+const webApiProxy = {
+  async get_library() {
+    return await _webFetchJson("/api/library");
+  },
+  async read_log_colored(cardId) {
+    return await _webFetchJson(`/api/log?id=${encodeURIComponent(cardId)}`);
+  },
+  async read_text_file(cardId) {
+    return await _webFetchJson(`/api/text?id=${encodeURIComponent(cardId)}`);
+  },
+  async open_card(cardId) {
+    const q = new URLSearchParams({ id: cardId, inline: "1" });
+    if (lanAuthToken) q.set("token", lanAuthToken);
+    window.open(`/api/download?${q.toString()}`, "_blank", "noopener");
+    return { ok: true };
+  },
+  async get_dir_signature() {
+    return { sig: state.dirSignature || "web" };
+  },
+  async update_card() {
+    showToast("手机浏览模式为只读，请在电脑端编辑", true);
+    return { ok: false };
+  },
+  async update_config() {
+    return { ok: false };
+  },
+};
+
 function api() {
-  return window.pywebview && window.pywebview.api;
+  if (window.pywebview && window.pywebview.api) return window.pywebview.api;
+  if (isWebMode) return webApiProxy;
+  return null;
 }
 
 function escapeHtml(str) {
@@ -2358,6 +2413,476 @@ function bindEvents() {
       }
     }
   });
+  // Bind LAN Share, Smart Drag & Drop Upload, and Mobile Drawer events
+  bindLanAndSmartUpload();
+}
+
+function openLanAuthDialog() {
+  const dlg = document.getElementById("lan-auth-dialog");
+  if (!dlg || dlg.open) return;
+  const inp = document.getElementById("lan-auth-pin-input");
+  if (inp) inp.value = "";
+  dlg.showModal();
+}
+
+function applyWebModeUi() {
+  document.body.classList.add("web-mode");
+  const hideIds = [
+    "btn-batch-mode",
+    "btn-lan-share",
+    "btn-new-card",
+    "btn-open-dir",
+    "btn-settings",
+    "btn-add-system",
+    "btn-save-detail",
+    "btn-reset-auto",
+    "btn-pick-embedded",
+    "btn-pick-art",
+    "btn-pick-local",
+    "btn-clear-cover",
+    "btn-export-png",
+    "btn-edit-text",
+    "btn-reveal-file",
+    "btn-dup-file",
+    "btn-rename-file",
+    "btn-del-file",
+    "btn-log-export-html",
+    "btn-log-rename-title",
+  ];
+  hideIds.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("desktop-only");
+  });
+  const openBtn = document.getElementById("btn-detail-open");
+  if (openBtn) openBtn.textContent = "📥 预览 / 下载原文件";
+  const uploadBtn = document.getElementById("btn-web-upload");
+  if (uploadBtn) uploadBtn.hidden = !webAllowUpload;
+}
+
+function _arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function handleSmartFiles(fileList) {
+  if (!fileList || fileList.length === 0) return;
+  if (isWebMode && !webAllowUpload) {
+    showToast("电脑端尚未开启局域网上传权限", true);
+    return;
+  }
+  const files = Array.from(fileList);
+  const dlg = document.getElementById("smart-import-dialog");
+  const listEl = document.getElementById("smart-import-list");
+  const summaryEl = document.getElementById("smart-import-summary");
+  const confirmBtn = document.getElementById("btn-smart-confirm-upload");
+
+  if (!dlg.open) {
+    smartUploadQueue = [];
+    listEl.innerHTML = "";
+    summaryEl.textContent = `正在智能识别 ${files.length} 个文件…`;
+    confirmBtn.disabled = true;
+    dlg.showModal();
+  } else {
+    summaryEl.textContent = `正在追加识别 ${files.length} 个文件…`;
+    confirmBtn.disabled = true;
+  }
+
+  const samples = [];
+  for (const f of files) {
+    const slice = f.slice(0, 65536);
+    const buf = await slice.arrayBuffer();
+    samples.push({ name: f.name, sampleB64: _arrayBufferToBase64(buf) });
+  }
+
+  const res = await _webFetchJson("/api/classify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ files: samples }),
+  });
+
+  if (!res || !res.ok) {
+    showToast((res && res.error) || "智能识别失败", true);
+    if (smartUploadQueue.length === 0) dlg.close();
+    confirmBtn.disabled = false;
+    return;
+  }
+
+  (res.results || []).forEach((info, i) => {
+    const f = files[i];
+    if (!f) return;
+    smartUploadQueue.push({
+      file: f,
+      name: f.name,
+      size: f.size,
+      target: info.target || "cards",
+      system: info.system || "",
+      hint: info.hint || "待导入",
+    });
+  });
+
+  renderSmartUploadQueue();
+  confirmBtn.disabled = smartUploadQueue.length === 0;
+}
+
+function renderSmartUploadQueue() {
+  const listEl = document.getElementById("smart-import-list");
+  const summaryEl = document.getElementById("smart-import-summary");
+  const confirmBtn = document.getElementById("btn-smart-confirm-upload");
+
+  if (smartUploadQueue.length === 0) {
+    listEl.innerHTML = `<p class="mono-sub" style="text-align:center;padding:18px 0">待导入列表为空</p>`;
+    summaryEl.textContent = "已清空待导入文件";
+    confirmBtn.disabled = true;
+    return;
+  }
+
+  const counts = { cards: 0, rulebooks: 0, logs: 0 };
+  smartUploadQueue.forEach((it) => {
+    counts[it.target] = (counts[it.target] || 0) + 1;
+  });
+  summaryEl.textContent = `共 ${smartUploadQueue.length} 个文件（人物卡 ${counts.cards} · 规则书 ${counts.rulebooks} · Log ${counts.logs}），可手动调整归属：`;
+  confirmBtn.disabled = false;
+
+  listEl.innerHTML = smartUploadQueue
+    .map(
+      (it, idx) => `
+      <div class="smart-import-row" data-idx="${idx}">
+        <div class="smart-import-meta">
+          <div class="smart-import-name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+          <div class="smart-import-hint">${escapeHtml(it.hint)} · ${formatSize(it.size)}</div>
+        </div>
+        <select class="smart-import-target" data-smart-target="${idx}" aria-label="目标分类">
+          <option value="cards"${it.target === "cards" ? " selected" : ""}>🎭 人物卡</option>
+          <option value="rulebooks"${it.target === "rulebooks" ? " selected" : ""}>📚 规则书</option>
+          <option value="logs"${it.target === "logs" ? " selected" : ""}>📜 跑团 Log</option>
+        </select>
+        <button type="button" class="btn small ghost" data-smart-remove="${idx}" title="移除">✕</button>
+      </div>`
+    )
+    .join("");
+
+  listEl.querySelectorAll("[data-smart-target]").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      const idx = Number(sel.dataset.smartTarget);
+      if (smartUploadQueue[idx]) {
+        smartUploadQueue[idx].target = e.target.value;
+        renderSmartUploadQueue();
+      }
+    });
+  });
+
+  listEl.querySelectorAll("[data-smart-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.smartRemove);
+      smartUploadQueue.splice(idx, 1);
+      renderSmartUploadQueue();
+    });
+  });
+}
+
+function updateLanShareDialogUi(status) {
+  if (!status) return;
+  const banner = document.getElementById("lan-status-banner");
+  const statusText = document.getElementById("lan-status-text");
+  const statusSub = document.getElementById("lan-status-sub");
+  const toggleBtn = document.getElementById("btn-lan-toggle");
+  const qrPanel = document.getElementById("lan-qr-panel");
+  const topBtn = document.getElementById("btn-lan-share");
+  const portInput = document.getElementById("lan-port-input");
+  const pinInput = document.getElementById("lan-pin-input");
+  const uploadChk = document.getElementById("lan-allow-upload");
+
+  if (portInput) portInput.value = String(status.port || 18765);
+  if (pinInput && document.activeElement !== pinInput) pinInput.value = status.pin || "";
+  if (uploadChk) uploadChk.checked = Boolean(status.allowUpload);
+
+  if (status.running) {
+    banner.classList.add("active");
+    statusText.textContent = `🟢 局域网共享运行中（端口 ${status.port}）`;
+    statusSub.textContent = status.allowUpload
+      ? "手机扫码可浏览并上传文件" + (status.pin ? "（已启用口令保护）" : "")
+      : "手机扫码为只读浏览模式" + (status.pin ? "（已启用口令保护）" : "");
+    toggleBtn.textContent = "停止共享";
+    toggleBtn.classList.remove("primary");
+    toggleBtn.classList.add("danger-solid");
+    if (topBtn) {
+      topBtn.classList.add("lan-active");
+      topBtn.textContent = "📱 局域网 ●";
+    }
+    qrPanel.hidden = false;
+
+    const urlSelect = document.getElementById("lan-url-select");
+    const urlInput = document.getElementById("lan-url-input");
+    const qrImg = document.getElementById("lan-qr-img");
+    const urls = status.urls && status.urls.length ? status.urls : [status.primaryUrl];
+    urlSelect.innerHTML = urls.map((u) => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join("");
+    const activeUrl = urls[0];
+    urlInput.value = activeUrl;
+    qrImg.src = `/api/qr?text=${encodeURIComponent(activeUrl)}&t=${Date.now()}`;
+  } else {
+    banner.classList.remove("active");
+    statusText.textContent = "局域网共享未开启";
+    statusSub.textContent = "开启后，同一 Wi-Fi 下的手机/平板扫码即可浏览人物卡、阅读染色 Log 与复制 .st";
+    toggleBtn.textContent = "开启共享";
+    toggleBtn.classList.add("primary");
+    toggleBtn.classList.remove("danger-solid");
+    if (topBtn) {
+      topBtn.classList.remove("lan-active");
+      topBtn.textContent = "📱 局域网";
+    }
+    qrPanel.hidden = true;
+  }
+}
+
+function bindLanAndSmartUpload() {
+  // 1. Mobile sidebar drawer
+  const mobileBtn = document.getElementById("btn-mobile-menu");
+  const sidebarEl = document.querySelector(".sidebar");
+  const backdrop = document.getElementById("mobile-backdrop");
+  function closeMobileDrawer() {
+    if (sidebarEl) sidebarEl.classList.remove("mobile-open");
+    if (backdrop) backdrop.hidden = true;
+  }
+  if (mobileBtn) {
+    mobileBtn.addEventListener("click", () => {
+      if (!sidebarEl) return;
+      const open = sidebarEl.classList.toggle("mobile-open");
+      if (backdrop) backdrop.hidden = !open;
+    });
+  }
+  if (backdrop) backdrop.addEventListener("click", closeMobileDrawer);
+  if (sidebarEl) {
+    sidebarEl.addEventListener("click", (e) => {
+      if (window.innerWidth <= 820 && e.target.closest(".nav-item, .tag-chip")) {
+        closeMobileDrawer();
+      }
+    });
+  }
+
+  // 2. Smart file picker triggers
+  const fileInput = document.getElementById("smart-file-input");
+  if (fileInput) {
+    fileInput.addEventListener("change", async () => {
+      if (fileInput.files && fileInput.files.length > 0) {
+        const picked = Array.from(fileInput.files);
+        fileInput.value = "";
+        await handleSmartFiles(picked);
+      }
+    });
+  }
+  const smartPickBtn = document.getElementById("btn-smart-pick-files");
+  if (smartPickBtn) {
+    smartPickBtn.addEventListener("click", () => {
+      const addDlg = document.getElementById("new-card-dialog");
+      if (addDlg && addDlg.open) addDlg.close();
+      fileInput && fileInput.click();
+    });
+  }
+  const webUploadBtn = document.getElementById("btn-web-upload");
+  if (webUploadBtn) webUploadBtn.addEventListener("click", () => fileInput && fileInput.click());
+  const addMoreBtn = document.getElementById("btn-smart-add-more");
+  if (addMoreBtn) addMoreBtn.addEventListener("click", () => fileInput && fileInput.click());
+
+  // 3. Global external file Drag & Drop overlay
+  let dragDepth = 0;
+  const overlay = document.getElementById("drag-drop-overlay");
+  function isExternalFileDrag(e) {
+    if (state.dragIds.length > 0) return false;
+    const dt = e.dataTransfer;
+    return Boolean(dt && dt.types && Array.from(dt.types).includes("Files"));
+  }
+  window.addEventListener("dragenter", (e) => {
+    if (!isExternalFileDrag(e)) return;
+    if (isWebMode && !webAllowUpload) return;
+    e.preventDefault();
+    dragDepth += 1;
+    if (overlay) overlay.hidden = false;
+  });
+  window.addEventListener("dragover", (e) => {
+    if (!isExternalFileDrag(e)) return;
+    if (isWebMode && !webAllowUpload) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("dragleave", (e) => {
+    if (dragDepth <= 0) return;
+    dragDepth -= 1;
+    if (dragDepth <= 0 && overlay) {
+      dragDepth = 0;
+      overlay.hidden = true;
+    }
+  });
+  window.addEventListener("drop", async (e) => {
+    dragDepth = 0;
+    if (overlay) overlay.hidden = true;
+    if (!isExternalFileDrag(e)) return;
+    if (isWebMode && !webAllowUpload) return;
+    e.preventDefault();
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length > 0) {
+      const addDlg = document.getElementById("new-card-dialog");
+      if (addDlg && addDlg.open) addDlg.close();
+      await handleSmartFiles(files);
+    }
+  });
+
+  // 4. Smart Upload Confirm button
+  const confirmUploadBtn = document.getElementById("btn-smart-confirm-upload");
+  if (confirmUploadBtn) {
+    confirmUploadBtn.addEventListener("click", async () => {
+      if (smartUploadQueue.length === 0) return;
+      confirmUploadBtn.disabled = true;
+      const oldText = confirmUploadBtn.textContent;
+      confirmUploadBtn.textContent = "正在导入…";
+      try {
+        const payloadItems = [];
+        for (const it of smartUploadQueue) {
+          const buf = await it.file.arrayBuffer();
+          payloadItems.push({
+            name: it.name,
+            target: it.target,
+            dataB64: _arrayBufferToBase64(buf),
+          });
+        }
+        const res = await _webFetchJson("/api/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: payloadItems }),
+        });
+        if (res && res.ok) {
+          if (res.library) {
+            state.library = res.library;
+            renderAll();
+          } else {
+            await loadLibrary(true);
+          }
+          const dlg = document.getElementById("smart-import-dialog");
+          if (dlg && dlg.open) dlg.close();
+          smartUploadQueue = [];
+          const errNote = res.errors && res.errors.length ? `（${res.errors.length} 个跳过：${res.errors[0]}）` : "";
+          showToast(`已智能导入 ${res.count} 个文件${errNote}`);
+        } else {
+          const msg = (res && res.errors && res.errors[0]) || (res && res.error) || "导入失败";
+          showToast(msg, true);
+        }
+      } catch (err) {
+        showToast(`导入出错：${err}`, true);
+      } finally {
+        confirmUploadBtn.textContent = oldText;
+        confirmUploadBtn.disabled = false;
+      }
+    });
+  }
+
+  // 5. LAN Share modal events (Desktop only)
+  const lanBtn = document.getElementById("btn-lan-share");
+  if (lanBtn) {
+    lanBtn.addEventListener("click", async () => {
+      if (isWebMode) return;
+      const res = await api().get_lan_status();
+      if (res && res.ok) updateLanShareDialogUi(res.status);
+      document.getElementById("lan-share-dialog").showModal();
+    });
+  }
+  const lanToggleBtn = document.getElementById("btn-lan-toggle");
+  if (lanToggleBtn) {
+    lanToggleBtn.addEventListener("click", async () => {
+      if (isWebMode) return;
+      const cur = await api().get_lan_status();
+      if (cur && cur.ok && cur.status.running) {
+        const res = await api().stop_lan_share();
+        if (res && res.ok) {
+          updateLanShareDialogUi(res.status);
+          showToast("已停止局域网手机共享");
+        }
+      } else {
+        const port = Number(document.getElementById("lan-port-input").value || 18765);
+        const allowUpload = document.getElementById("lan-allow-upload").checked;
+        const pin = document.getElementById("lan-pin-input").value.trim();
+        const res = await api().start_lan_share(port, allowUpload, pin);
+        if (res && res.ok) {
+          updateLanShareDialogUi(res.status);
+          showToast(`局域网共享已开启：${res.status.primaryUrl}`);
+        } else {
+          showToast((res && res.error) || "开启局域网共享失败", true);
+        }
+      }
+    });
+  }
+  const lanUrlSelect = document.getElementById("lan-url-select");
+  if (lanUrlSelect) {
+    lanUrlSelect.addEventListener("change", (e) => {
+      const url = e.target.value;
+      document.getElementById("lan-url-input").value = url;
+      document.getElementById("lan-qr-img").src = `/api/qr?text=${encodeURIComponent(url)}&t=${Date.now()}`;
+    });
+  }
+  const lanCopyBtn = document.getElementById("btn-lan-copy");
+  if (lanCopyBtn) {
+    lanCopyBtn.addEventListener("click", async () => {
+      const url = document.getElementById("lan-url-input").value;
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("已复制局域网访问链接");
+      } catch {
+        document.getElementById("lan-url-input").select();
+        document.execCommand("copy");
+        showToast("已复制局域网访问链接");
+      }
+    });
+  }
+  async function syncLanOptions() {
+    if (isWebMode || !api() || !api().update_lan_options) return;
+    const allowUpload = document.getElementById("lan-allow-upload").checked;
+    const pin = document.getElementById("lan-pin-input").value.trim();
+    const res = await api().update_lan_options(allowUpload, pin);
+    if (res && res.ok) updateLanShareDialogUi(res.status);
+  }
+  const lanUploadChk = document.getElementById("lan-allow-upload");
+  if (lanUploadChk) lanUploadChk.addEventListener("change", syncLanOptions);
+  const lanPinInp = document.getElementById("lan-pin-input");
+  if (lanPinInp) lanPinInp.addEventListener("change", syncLanOptions);
+
+  // 6. LAN PIN Auth form (Web/Mobile mode)
+  const authForm = document.getElementById("lan-auth-form");
+  if (authForm) {
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pin = document.getElementById("lan-auth-pin-input").value.trim();
+      const res = await _webFetchJson("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      if (res && res.ok) {
+        lanAuthToken = res.token || "";
+        sessionStorage.setItem(LAN_TOKEN_KEY, lanAuthToken);
+        document.getElementById("lan-auth-dialog").close();
+        await loadLibrary(false);
+        showToast("验证成功，欢迎浏览！");
+      } else {
+        showToast((res && res.error) || "口令错误", true);
+      }
+    });
+  }
+}
+
+async function initWebMode() {
+  isWebMode = true;
+  const info = await _webFetchJson("/api/info");
+  webAllowUpload = Boolean(info && info.allowUpload);
+  applyWebModeUi();
+  if (info && info.pinRequired && !info.authenticated) {
+    openLanAuthDialog();
+  } else {
+    await loadLibrary(false);
+  }
 }
 
 function init() {
@@ -2366,14 +2891,25 @@ function init() {
   restoreUiState();
   bindEvents();
 
-  if (api()) {
+  if (window.pywebview && window.pywebview.api) {
     loadLibrary(false);
+    window.addEventListener("focus", checkDirChanges);
+    setInterval(checkDirChanges, 6000);
   } else {
-    window.addEventListener("pywebviewready", () => loadLibrary(false));
+    let desktopReady = false;
+    window.addEventListener("pywebviewready", () => {
+      desktopReady = true;
+      isWebMode = false;
+      loadLibrary(false);
+      window.addEventListener("focus", checkDirChanges);
+      setInterval(checkDirChanges, 6000);
+    });
+    setTimeout(() => {
+      if (!desktopReady && !(window.pywebview && window.pywebview.api)) {
+        initWebMode();
+      }
+    }, 350);
   }
-
-  window.addEventListener("focus", checkDirChanges);
-  setInterval(checkDirChanges, 6000);
 }
 
 document.addEventListener("DOMContentLoaded", init);

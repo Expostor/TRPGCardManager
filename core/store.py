@@ -35,6 +35,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "achievementsEnabled": True,
     "cardDensity": "normal",
+    "lanPort": 18765,
+    "lanAllowUpload": False,
+    "lanPin": "",
 }
 
 

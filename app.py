@@ -1,9 +1,12 @@
+import base64
 import ctypes
 from ctypes import wintypes
 import hashlib
 import io
+import json
 import mimetypes
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -20,6 +23,7 @@ from PIL import Image
 
 from core.achievements import compute_achievements
 from core.exporter import export_character_card_png, export_pl_profile_png
+from core.lan import classify_upload_file, generate_qr_svg, get_lan_ips
 from core.log_reader import export_colored_log_html, parse_log_entries, read_log_raw_text
 from core.parser import safe_zip_read
 from core.scanner import scan_library
@@ -78,8 +82,165 @@ def find_free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def start_local_server(store: Store) -> int:
-    port = find_free_port()
+def _resolve_card_file(store: Store, card_id: str) -> tuple[Path | None, Path | None, str]:
+    if card_id.startswith("rb::"):
+        raw_root = str(store.config.get("rulebookDir", "") or "").strip()
+        rel = card_id[4:]
+        prefix = "rb::"
+    elif card_id.startswith("log::"):
+        raw_root = str(store.config.get("logDir", "") or "").strip()
+        rel = card_id[5:]
+        prefix = "log::"
+    else:
+        raw_root = str(store.config.get("sourceDir", "") or "").strip()
+        rel = card_id
+        prefix = ""
+    if not raw_root:
+        return None, None, prefix
+    root_dir = Path(raw_root).resolve()
+    target = (root_dir / rel).resolve()
+    try:
+        target.relative_to(root_dir)
+    except ValueError:
+        return None, None, prefix
+    return root_dir, target, prefix
+
+
+def _safe_filename(name: str) -> str:
+    clean = Path(name).name
+    clean = "".join(c for c in clean if c not in '<>:"/\\|?*' and ord(c) >= 32).strip()
+    return clean or "untitled"
+
+
+def _unique_dest_path(dest_dir: Path, filename: str) -> Path:
+    safe_name = _safe_filename(filename)
+    dest = dest_dir / safe_name
+    if not dest.exists():
+        return dest
+    stem = Path(safe_name).stem
+    suffix = Path(safe_name).suffix
+    idx = 2
+    while True:
+        cand = dest_dir / f"{stem} ({idx}){suffix}"
+        if not cand.exists():
+            return cand
+        idx += 1
+
+
+def _build_library_payload(store: Store, sanitize_paths: bool = False) -> dict[str, Any]:
+    lib = scan_library(store)
+    if store.config.get("achievementsEnabled", True):
+        achs, updated_map, newly = compute_achievements(lib["cards"], store.config, store.achievements)
+        if updated_map != store.achievements:
+            store.achievements = updated_map
+            store.save_achievements()
+        lib["achievements"] = achs
+        lib["newlyUnlocked"] = newly
+    else:
+        lib["achievements"] = []
+        lib["newlyUnlocked"] = []
+    lib["profile"] = store.config.get("profile", {})
+    if sanitize_paths:
+        sanitized_cards = []
+        for c in lib.get("cards", []):
+            item = dict(c)
+            item.pop("fullPath", None)
+            sanitized_cards.append(item)
+        lib["cards"] = sanitized_cards
+        lib["config"] = {
+            "cardDensity": store.config.get("cardDensity", "normal"),
+            "achievementsEnabled": store.config.get("achievementsEnabled", True),
+            "defaultView": store.config.get("defaultView", "grid"),
+            "lanAllowUpload": bool(store.config.get("lanAllowUpload", False)),
+        }
+    return lib
+
+
+class LanServerManager:
+    def __init__(self, store: Store):
+        self.store = store
+        self.server: ThreadingHTTPServer | None = None
+        self.thread: threading.Thread | None = None
+        self.port: int = int(store.config.get("lanPort", 18765) or 18765)
+        self.tokens: set[str] = set()
+        self._lock = threading.Lock()
+
+    def is_running(self) -> bool:
+        return self.server is not None
+
+    def get_status(self) -> dict[str, Any]:
+        ips = get_lan_ips()
+        running = self.is_running()
+        port = self.port if running else int(self.store.config.get("lanPort", 18765) or 18765)
+        urls = [f"http://{ip}:{port}" for ip in ips]
+        return {
+            "running": running,
+            "port": port,
+            "ips": ips,
+            "urls": urls,
+            "primaryUrl": urls[0] if urls else f"http://127.0.0.1:{port}",
+            "allowUpload": bool(self.store.config.get("lanAllowUpload", False)),
+            "pin": str(self.store.config.get("lanPin", "") or ""),
+        }
+
+    def start(self, port: int | None = None, allow_upload: bool | None = None, pin: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if allow_upload is not None:
+                self.store.update_config({"lanAllowUpload": bool(allow_upload)})
+            if pin is not None:
+                clean_pin = "".join(c for c in str(pin).strip() if c.isalnum())[:12]
+                if clean_pin != str(self.store.config.get("lanPin", "") or ""):
+                    self.tokens.clear()
+                self.store.update_config({"lanPin": clean_pin})
+            target_port = int(port or self.store.config.get("lanPort", 18765) or 18765)
+            target_port = max(1024, min(target_port, 65535))
+            if self.server is not None and self.port == target_port:
+                return {"ok": True, "status": self.get_status()}
+            if self.server is not None:
+                self._stop_locked()
+            handler_cls = make_http_handler(self.store, is_lan=True, lan_mgr=self)
+            try:
+                srv = ThreadingHTTPServer(("0.0.0.0", target_port), handler_cls)
+            except OSError:
+                # Port busy: fallback to an ephemeral free port
+                srv = ThreadingHTTPServer(("0.0.0.0", 0), handler_cls)
+                target_port = int(srv.server_address[1])
+            self.server = srv
+            self.port = target_port
+            self.store.update_config({"lanPort": target_port})
+            self.thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            self.thread.start()
+            return {"ok": True, "status": self.get_status()}
+
+    def _stop_locked(self) -> None:
+        if self.server is not None:
+            srv = self.server
+            self.server = None
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except Exception:
+                pass
+        self.tokens.clear()
+
+    def stop(self) -> dict[str, Any]:
+        with self._lock:
+            self._stop_locked()
+            return {"ok": True, "status": self.get_status()}
+
+    def update_options(self, allow_upload: bool | None = None, pin: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            if allow_upload is not None:
+                self.store.update_config({"lanAllowUpload": bool(allow_upload)})
+            if pin is not None:
+                clean_pin = "".join(c for c in str(pin).strip() if c.isalnum())[:12]
+                if clean_pin != str(self.store.config.get("lanPin", "") or ""):
+                    self.tokens.clear()
+                self.store.update_config({"lanPin": clean_pin})
+            return {"ok": True, "status": self.get_status()}
+
+
+def make_http_handler(store: Store, is_lan: bool = False, lan_mgr: LanServerManager | None = None):
     thumb_dir = store.data_dir / "cache" / "thumbs"
     custom_dir = store.data_dir / "custom_covers"
 
@@ -87,7 +248,40 @@ def start_local_server(store: Store) -> int:
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-        def _serve_file(self, file_path: Path, cache_control: str = "no-cache") -> None:
+        def _send_json(self, obj: Any, status: int = 200) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json_body(self, max_bytes: int = 80 * 1024 * 1024) -> dict[str, Any] | None:
+            try:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+            except ValueError:
+                return None
+            if length <= 0 or length > max_bytes:
+                return None
+            raw = self.rfile.read(length)
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except Exception:
+                return None
+
+        def _check_lan_auth(self, query: dict[str, list[str]]) -> bool:
+            if not is_lan:
+                return True
+            pin = str(store.config.get("lanPin", "") or "").strip()
+            if not pin:
+                return True
+            tok = self.headers.get("X-Auth-Token", "").strip()
+            if not tok and "token" in query:
+                tok = (query.get("token") or [""])[0].strip()
+            return bool(lan_mgr and tok and tok in lan_mgr.tokens)
+
+        def _serve_file(self, file_path: Path, cache_control: str = "no-cache", download_name: str | None = None, inline: bool = True) -> None:
             if not file_path.exists() or not file_path.is_file():
                 self.send_error(404)
                 return
@@ -99,12 +293,97 @@ def start_local_server(store: Store) -> int:
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", cache_control)
+            if download_name:
+                disp = "inline" if inline else "attachment"
+                encoded = urllib.parse.quote(download_name)
+                self.send_header("Content-Disposition", f"{disp}; filename*=UTF-8''{encoded}")
             self.end_headers()
             self.wfile.write(data)
 
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             raw_path = urllib.parse.unquote(parsed.path)
+            query = urllib.parse.parse_qs(parsed.query)
+
+            # Public info & QR endpoints
+            if raw_path == "/api/info":
+                pin = str(store.config.get("lanPin", "") or "").strip()
+                self._send_json({
+                    "mode": "lan" if is_lan else "desktop",
+                    "pinRequired": bool(is_lan and pin),
+                    "authenticated": self._check_lan_auth(query),
+                    "allowUpload": True if not is_lan else bool(store.config.get("lanAllowUpload", False)),
+                    "appName": "跑团人物卡管理器",
+                })
+                return
+
+            if raw_path == "/api/qr":
+                text = (query.get("text") or [""])[0].strip()
+                if not text:
+                    self.send_error(400)
+                    return
+                svg = generate_qr_svg(text).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Content-Length", str(len(svg)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(svg)
+                return
+
+            # Protected API endpoints
+            if raw_path == "/api/library":
+                if not self._check_lan_auth(query):
+                    self._send_json({"ok": False, "error": "需要访问口令", "authRequired": True}, 401)
+                    return
+                self._send_json(_build_library_payload(store, sanitize_paths=is_lan))
+                return
+
+            if raw_path == "/api/log":
+                if not self._check_lan_auth(query):
+                    self._send_json({"ok": False, "error": "需要访问口令", "authRequired": True}, 401)
+                    return
+                card_id = (query.get("id") or [""])[0]
+                _, target, _ = _resolve_card_file(store, card_id)
+                if not target or not target.exists() or not target.is_file():
+                    self._send_json({"ok": False, "error": "找不到该 Log 文件"}, 404)
+                    return
+                try:
+                    raw_text = read_log_raw_text(target)
+                    parsed_log = parse_log_entries(raw_text)
+                    self._send_json({"ok": True, "fileName": target.name, **parsed_log})
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"解析 Log 失败：{exc}"}, 500)
+                return
+
+            if raw_path == "/api/text":
+                if not self._check_lan_auth(query):
+                    self._send_json({"ok": False, "error": "需要访问口令", "authRequired": True}, 401)
+                    return
+                card_id = (query.get("id") or [""])[0]
+                _, target, _ = _resolve_card_file(store, card_id)
+                if not target or not target.exists() or not target.is_file():
+                    self._send_json({"ok": False, "error": "找不到该文件"}, 404)
+                    return
+                try:
+                    text = read_log_raw_text(target)
+                    self._send_json({"ok": True, "fileName": target.name, "content": text})
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"读取失败：{exc}"}, 500)
+                return
+
+            if raw_path == "/api/download":
+                if not self._check_lan_auth(query):
+                    self.send_error(401)
+                    return
+                card_id = (query.get("id") or [""])[0]
+                inline = (query.get("inline") or ["1"])[0] != "0"
+                _, target, _ = _resolve_card_file(store, card_id)
+                if not target or not target.exists() or not target.is_file():
+                    self.send_error(404)
+                    return
+                self._serve_file(target, "no-cache", download_name=target.name, inline=inline)
+                return
 
             if raw_path == "/" or raw_path == "/index.html":
                 self._serve_file(WEB_DIR / "index.html")
@@ -125,7 +404,11 @@ def start_local_server(store: Store) -> int:
                 return
 
             if raw_path.startswith("/art/"):
-                art_root = Path(store.config.get("artDir", "")).resolve()
+                raw_art = str(store.config.get("artDir", "") or "").strip()
+                if not raw_art:
+                    self.send_error(404)
+                    return
+                art_root = Path(raw_art).resolve()
                 rel = raw_path[len("/art/"):].lstrip("/\\")
                 target = (art_root / rel).resolve()
                 try:
@@ -142,22 +425,8 @@ def start_local_server(store: Store) -> int:
                     self.send_error(400)
                     return
                 card_id, media_path = rest.split("/", 1)
-                if card_id.startswith("rb::"):
-                    root_dir = Path(store.config.get("rulebookDir", "")).resolve()
-                    rel_part = card_id[4:]
-                elif card_id.startswith("log::"):
-                    root_dir = Path(store.config.get("logDir", "")).resolve()
-                    rel_part = card_id[5:]
-                else:
-                    root_dir = Path(store.config.get("sourceDir", "")).resolve()
-                    rel_part = card_id
-                target = (root_dir / rel_part).resolve()
-                try:
-                    target.relative_to(root_dir)
-                except ValueError:
-                    self.send_error(403)
-                    return
-                if not target.exists() or target.suffix.lower() not in {".xlsx", ".docx"}:
+                _, target, _ = _resolve_card_file(store, card_id)
+                if not target or not target.exists() or target.suffix.lower() not in {".xlsx", ".docx"}:
                     self.send_error(404)
                     return
                 try:
@@ -187,16 +456,128 @@ def start_local_server(store: Store) -> int:
                 return
             self._serve_file(target)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        def do_POST(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            raw_path = urllib.parse.unquote(parsed.path)
+            query = urllib.parse.parse_qs(parsed.query)
+
+            if raw_path == "/api/auth":
+                body = self._read_json_body(4096) or {}
+                pin = str(store.config.get("lanPin", "") or "").strip()
+                if not is_lan or not pin:
+                    self._send_json({"ok": True, "token": ""})
+                    return
+                supplied = str(body.get("pin") or "").strip()
+                if supplied != pin:
+                    self._send_json({"ok": False, "error": "口令错误，请重试"}, 403)
+                    return
+                tok = secrets.token_hex(16)
+                if lan_mgr:
+                    lan_mgr.tokens.add(tok)
+                self._send_json({"ok": True, "token": tok})
+                return
+
+            if raw_path == "/api/classify":
+                if not self._check_lan_auth(query):
+                    self._send_json({"ok": False, "error": "需要访问口令", "authRequired": True}, 401)
+                    return
+                if is_lan and not store.config.get("lanAllowUpload", False):
+                    self._send_json({"ok": False, "error": "电脑端未开启局域网上传权限"}, 403)
+                    return
+                body = self._read_json_body(20 * 1024 * 1024)
+                if not body or not isinstance(body.get("files"), list):
+                    self._send_json({"ok": False, "error": "参数无效"}, 400)
+                    return
+                results = []
+                for item in body["files"]:
+                    fname = str(item.get("name") or "")
+                    b64 = str(item.get("sampleB64") or "")
+                    try:
+                        sample = base64.b64decode(b64) if b64 else b""
+                    except Exception:
+                        sample = b""
+                    info = classify_upload_file(fname, sample)
+                    results.append({"name": fname, **info})
+                self._send_json({"ok": True, "results": results})
+                return
+
+            if raw_path == "/api/upload":
+                if not self._check_lan_auth(query):
+                    self._send_json({"ok": False, "error": "需要访问口令", "authRequired": True}, 401)
+                    return
+                if is_lan and not store.config.get("lanAllowUpload", False):
+                    self._send_json({"ok": False, "error": "电脑端未开启局域网上传权限"}, 403)
+                    return
+                body = self._read_json_body(120 * 1024 * 1024)
+                if not body or not isinstance(body.get("items"), list):
+                    self._send_json({"ok": False, "error": "上传数据无效"}, 400)
+                    return
+                dir_map = {
+                    "cards": str(store.config.get("sourceDir", "") or "").strip(),
+                    "rulebooks": str(store.config.get("rulebookDir", "") or "").strip(),
+                    "logs": str(store.config.get("logDir", "") or "").strip(),
+                }
+                imported: list[dict[str, str]] = []
+                errors: list[str] = []
+                for item in body["items"]:
+                    fname = str(item.get("name") or "")
+                    target_key = str(item.get("target") or "cards")
+                    b64 = str(item.get("dataB64") or "")
+                    if target_key not in dir_map:
+                        target_key = "cards"
+                    dest_str = dir_map[target_key]
+                    if not dest_str:
+                        label = {"cards": "人物卡", "rulebooks": "规则书", "logs": "跑团 Log"}[target_key]
+                        errors.append(f"{fname}：尚未在设置中配置{label}目录")
+                        continue
+                    dest_dir = Path(dest_str)
+                    try:
+                        dest_dir.mkdir(parents=True, exist_ok=True)
+                        raw_bytes = base64.b64decode(b64)
+                        dest_file = _unique_dest_path(dest_dir, fname)
+                        dest_file.write_bytes(raw_bytes)
+                        imported.append({"name": dest_file.name, "target": target_key})
+                    except Exception as exc:
+                        errors.append(f"{fname}：{exc}")
+                self._send_json({
+                    "ok": len(imported) > 0,
+                    "count": len(imported),
+                    "imported": imported,
+                    "errors": errors,
+                    "library": _build_library_payload(store, sanitize_paths=is_lan),
+                })
+                return
+
+            self.send_error(404)
+
+    return Handler
+
+
+def start_local_server(store: Store) -> int:
+    port = find_free_port()
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_http_handler(store, is_lan=False))
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     return port
 
 
 class DesktopApi:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, lan_mgr: LanServerManager):
         self.store = store
+        self.lan_mgr = lan_mgr
         self._window: webview.Window | None = None
+
+    def get_lan_status(self) -> dict[str, Any]:
+        return {"ok": True, "status": self.lan_mgr.get_status()}
+
+    def start_lan_share(self, port: int = 18765, allow_upload: bool = False, pin: str = "") -> dict[str, Any]:
+        return self.lan_mgr.start(port=port, allow_upload=allow_upload, pin=pin)
+
+    def stop_lan_share(self) -> dict[str, Any]:
+        return self.lan_mgr.stop()
+
+    def update_lan_options(self, allow_upload: bool = False, pin: str = "") -> dict[str, Any]:
+        return self.lan_mgr.update_options(allow_upload=allow_upload, pin=pin)
 
     def bind_window(self, window: webview.Window) -> None:
         self._window = window
@@ -1053,7 +1434,8 @@ def main() -> None:
     try:
         store = Store(DATA_DIR)
         port = start_local_server(store)
-        api = DesktopApi(store)
+        lan_mgr = LanServerManager(store)
+        api = DesktopApi(store, lan_mgr)
 
         w = int(store.config.get("windowWidth", 1360) or 1360)
         h = int(store.config.get("windowHeight", 860) or 860)
@@ -1071,6 +1453,10 @@ def main() -> None:
         )
 
         def on_closing() -> None:
+            try:
+                lan_mgr.stop()
+            except Exception:
+                pass
             try:
                 cw, ch = int(window.width), int(window.height)
                 if cw >= 960 and ch >= 620:

@@ -1775,3 +1775,278 @@ body.batch-mode .card-select-badge,
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+
+/* ==================== Drag & Drop Overlay & Smart Import ==================== */
+.drag-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  background: color-mix(in srgb, var(--bg-main) 78%, transparent);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drag-drop-box {
+  width: min(520px, 86vw);
+  padding: 40px 28px;
+  border: 2.5px dashed var(--accent);
+  border-radius: 20px;
+  background: var(--bg-elevated);
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+
+.drag-drop-icon {
+  font-size: 48px;
+  margin-bottom: 12px;
+}
+
+.drag-drop-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.drag-drop-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.import-drop-card.drop-hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-surface));
+}
+
+.smart-import-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.smart-import-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.smart-import-meta {
+  min-width: 0;
+}
+
+.smart-import-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.smart-import-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.smart-import-target {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-main);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+/* ==================== LAN Share Modal ==================== */
+.lan-status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.lan-status-banner.active {
+  border-color: color-mix(in srgb, #22c55e 55%, var(--border));
+  background: color-mix(in srgb, #22c55e 8%, var(--bg-surface));
+}
+
+.lan-status-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+
+.lan-qr-panel {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.lan-qr-box {
+  flex: 0 0 auto;
+  width: 156px;
+  height: 156px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lan-qr-box img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.lan-qr-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lan-url-row {
+  display: flex;
+  gap: 8px;
+}
+
+.lan-url-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+#btn-lan-share.lan-active {
+  color: #22c55e;
+  border-color: color-mix(in srgb, #22c55e 50%, var(--border));
+  background: color-mix(in srgb, #22c55e 12%, transparent);
+}
+
+/* ==================== Mobile & Responsive Layout ==================== */
+.mobile-menu-btn {
+  display: none;
+  padding: 6px 10px;
+  font-size: 16px;
+  flex: 0 0 auto;
+}
+
+.mobile-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.52);
+  z-index: 80;
+}
+
+body.web-mode .desktop-only {
+  display: none !important;
+}
+
+@media (max-width: 820px) {
+  .app-shell {
+    grid-template-columns: 1fr !important;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 270px;
+    max-width: 82vw;
+    z-index: 90;
+    transform: translateX(-105%);
+    transition: transform 0.22s ease;
+    box-shadow: 12px 0 36px rgba(0, 0, 0, 0.45);
+  }
+
+  .sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .search-wrap {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .toolbar-controls {
+    width: 100%;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .toolbar-controls select,
+  .toolbar-controls .btn {
+    flex: 0 0 auto;
+    font-size: 12.5px;
+    padding: 6px 10px;
+  }
+
+  .cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    padding: 10px 12px 24px !important;
+  }
+
+  dialog.modal {
+    width: 96vw !important;
+    max-width: 96vw !important;
+    max-height: 92vh !important;
+    border-radius: 14px;
+  }
+
+  .detail-layout {
+    grid-template-columns: 1fr !important;
+  }
+
+  .lan-qr-panel {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .smart-import-row {
+    grid-template-columns: 1fr auto;
+  }
+
+  .smart-import-row .btn {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}
