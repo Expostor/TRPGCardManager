@@ -2049,7 +2049,19 @@ function bindEvents() {
     }
   });
 
-  document.getElementById("btn-add-history").addEventListener("click", () => {
+  const histLogSel = document.getElementById("hist-log-select");
+  if (histLogSel) {
+    histLogSel.addEventListener("change", () => {
+      const lid = histLogSel.value;
+      const modInp = document.getElementById("hist-module-input");
+      if (lid && modInp && !modInp.value.trim()) {
+        const linked = (state.library.cards || []).find((c) => c.id === lid);
+        if (linked) modInp.value = linked.displayName || linked.fileName;
+      }
+    });
+  }
+
+  function appendPendingHistoryDraft() {
     let mod = document.getElementById("hist-module-input").value.trim();
     const date = document.getElementById("hist-date-input").value.trim();
     const summary = document.getElementById("hist-summary-input").value.trim();
@@ -2059,10 +2071,7 @@ function bindEvents() {
       const linked = (state.library.cards || []).find((c) => c.id === logId);
       if (linked) mod = linked.displayName || linked.fileName;
     }
-    if (!mod) {
-      showToast("请先输入模组名称或选择关联 Log", true);
-      return;
-    }
+    if (!mod) return false;
     const entry = { module: mod, date, summary };
     if (logId) entry.logId = logId;
     state.draftHistory.unshift(entry);
@@ -2071,11 +2080,20 @@ function bindEvents() {
     document.getElementById("hist-summary-input").value = "";
     if (logSel) logSel.value = "";
     renderDraftHistory();
+    return true;
+  }
+
+  document.getElementById("btn-add-history").addEventListener("click", () => {
+    if (!appendPendingHistoryDraft()) {
+      showToast("请先输入模组名称或选择关联 Log", true);
+    }
   });
 
   document.getElementById("detail-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!state.activeCardId) return;
+    // Auto-commit pending history row if user picked a Log or typed module without clicking "＋ 添加"
+    appendPendingHistoryDraft();
     const rawTags = document.getElementById("edit-tags").value;
     const tags = rawTags
       .split(/[,，、\n]/)

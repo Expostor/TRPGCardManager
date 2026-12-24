@@ -765,11 +765,15 @@ class DesktopApi:
                 cleaned_h = []
                 for item in clean["history"]:
                     if isinstance(item, dict) and str(item.get("module", "")).strip():
-                        cleaned_h.append({
+                        entry = {
                             "module": str(item.get("module", "")).strip(),
                             "date": str(item.get("date", "")).strip(),
                             "summary": str(item.get("summary", "")).strip(),
-                        })
+                        }
+                        lid = str(item.get("logId", "") or "").strip()
+                        if lid:
+                            entry["logId"] = lid
+                        cleaned_h.append(entry)
                 clean["history"] = cleaned_h if cleaned_h else None
             else:
                 clean["history"] = None
