@@ -314,7 +314,7 @@ def parse_log_summary_cached(path: Path, cache_key: str, parse_cache: dict[str, 
         st = path.stat()
     except OSError:
         return {}
-    sig = f"log_v2:{st.st_mtime_ns}:{st.st_size}"
+    sig = f"log_v3:{st.st_mtime_ns}:{st.st_size}"
     cached = parse_cache.get(cache_key)
     if cached and cached.get("sig") == sig:
         return cached.get("parsed", {})
@@ -322,12 +322,14 @@ def parse_log_summary_cached(path: Path, cache_key: str, parse_cache: dict[str, 
     try:
         raw = read_log_raw_text(path)
         parsed = parse_log_entries(raw)
+        all_spk = [s["name"] for s in parsed.get("speakers", [])[:30]]
         summary = {
             "logTitle": parsed.get("detectedTitle") or "",
             "logDate": parsed.get("detectedDate") or "",
             "entryCount": parsed.get("totalEntries", 0),
             "charCount": parsed.get("charCount", 0),
-            "topSpeakers": [s["name"] for s in parsed.get("speakers", [])[:6]],
+            "topSpeakers": all_spk[:6],
+            "allSpeakers": all_spk,
         }
     except Exception:
         summary = {}

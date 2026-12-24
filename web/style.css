@@ -2241,3 +2241,72 @@ body.web-mode .desktop-only {
   font-weight: 700;
   color: var(--accent);
 }
+
+
+/* ==================== Auto-Matched Logs by Character Name ==================== */
+.auto-logs-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auto-logs-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.auto-logs-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-log-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.auto-log-open {
+  border: none;
+  background: none;
+  color: var(--text-main);
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.auto-log-open:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.auto-log-add {
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  cursor: pointer;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.auto-log-add:hover {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.auto-log-added {
+  font-size: 11px;
+  color: var(--text-muted);
+}

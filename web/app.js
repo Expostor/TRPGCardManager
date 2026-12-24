@@ -1092,15 +1092,132 @@ function openDetailDialog(cardId) {
   document.getElementById("hist-date-input").value = "";
   document.getElementById("hist-summary-input").value = "";
   const logSel = document.getElementById("hist-log-select");
+  const matchedLogs = card.kind === "character" ? findMatchedLogsForCard(card) : [];
+  const matchedIdSet = new Set(matchedLogs.map((m) => m.log.id));
   if (logSel) {
     const logs = (state.library.cards || []).filter((c) => c.kind === "log");
+    const sortedLogs = [
+      ...logs.filter((l) => matchedIdSet.has(l.id)),
+      ...logs.filter((l) => !matchedIdSet.has(l.id)),
+    ];
     logSel.innerHTML =
       `<option value="">不关联 Log</option>` +
-      logs.map((l) => `<option value="${escapeHtml(l.id)}">📜 ${escapeHtml(l.displayName || l.fileName)}</option>`).join("");
+      sortedLogs
+        .map((l) => {
+          const prefix = matchedIdSet.has(l.id) ? "⭐ 出场 · " : "📜 ";
+          return `<option value="${escapeHtml(l.id)}">${prefix}${escapeHtml(l.displayName || l.fileName)}</option>`;
+        })
+        .join("");
     logSel.value = "";
   }
+  renderAutoMatchedLogs(card, matchedLogs);
 
   document.getElementById("detail-dialog").showModal();
+}
+
+function _extractCardMatchNames(card) {
+  const stopWords = new Set(["角色卡", "人物卡", "空白卡", "白卡", "模板", "调查员", "未命名", "副本"]);
+  const rawNames = [];
+  if (card?.parsed?.name) rawNames.push(String(card.parsed.name));
+  if (card?.displayName) rawNames.push(String(card.displayName));
+  const out = new Set();
+  for (const raw of rawNames) {
+    const cleaned = raw
+      .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, "")
+      .replace(/^\s*(coc|dnd|红心杯|空想杯|胜率杯|无限)[—\-_\s]+/i, "")
+      .trim();
+    if (cleaned.length >= 2 && !stopWords.has(cleaned)) out.add(cleaned.toLowerCase());
+    const parts = cleaned.split(/[·・\s\-_/]+/).filter((s) => s.length >= 2 && !stopWords.has(s));
+    for (const p of parts) out.add(p.toLowerCase());
+  }
+  return Array.from(out);
+}
+
+function findMatchedLogsForCard(card) {
+  const names = _extractCardMatchNames(card);
+  if (!names.length) return [];
+  const logs = (state.library.cards || []).filter((c) => c.kind === "log");
+  const matched = [];
+  for (const lg of logs) {
+    const p = lg.parsed || {};
+    const speakers = Array.isArray(p.allSpeakers) && p.allSpeakers.length ? p.allSpeakers : p.topSpeakers || [];
+    let hitSpeaker = "";
+    for (const sp of speakers) {
+      const spLow = String(sp || "").toLowerCase().trim();
+      if (spLow.length < 2) continue;
+      if (names.some((nm) => spLow.includes(nm) || (spLow.length >= 2 && nm.includes(spLow)))) {
+        hitSpeaker = sp;
+        break;
+      }
+    }
+    if (!hitSpeaker) {
+      const titleLow = `${lg.displayName || ""} ${lg.fileName || ""}`.toLowerCase();
+      const hitName = names.find((nm) => nm.length >= 2 && titleLow.includes(nm));
+      if (hitName) hitSpeaker = hitName;
+    }
+    if (hitSpeaker) {
+      matched.push({ log: lg, matchedBy: hitSpeaker });
+    }
+  }
+  return matched;
+}
+
+function renderAutoMatchedLogs(card, matchedLogs = null) {
+  const box = document.getElementById("auto-matched-logs");
+  if (!box) return;
+  if (!card || card.kind !== "character") {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const list = matchedLogs || findMatchedLogsForCard(card);
+  if (!list.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const linkedIds = new Set((state.draftHistory || []).map((h) => h.logId).filter(Boolean));
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="auto-logs-title">🔍 按角色名自动匹配到 ${list.length} 篇出场 Log（点击直接阅读）</div>
+    <div class="auto-logs-list">
+      ${list
+        .map(({ log, matchedBy }) => {
+          const title = log.displayName || log.fileName;
+          const isLinked = linkedIds.has(log.id);
+          return `<span class="auto-log-chip" title="匹配发言人：${escapeHtml(matchedBy)}">
+            <button type="button" class="auto-log-open" data-auto-open-log="${escapeHtml(log.id)}">📜 ${escapeHtml(title)}</button>
+            ${
+              isLinked
+                ? `<span class="auto-log-added">✓ 已关联</span>`
+                : `<button type="button" class="auto-log-add" data-auto-add-log="${escapeHtml(log.id)}">＋ 收入履历</button>`
+            }
+          </span>`;
+        })
+        .join("")}
+    </div>
+  `;
+  box.querySelectorAll("[data-auto-open-log]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const lid = btn.dataset.autoOpenLog;
+      const detailDlg = document.getElementById("detail-dialog");
+      if (detailDlg && detailDlg.open) detailDlg.close();
+      openLogReader(lid);
+    });
+  });
+  box.querySelectorAll("[data-auto-add-log]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const lid = btn.dataset.autoAddLog;
+      const lg = (state.library.cards || []).find((c) => c.id === lid);
+      if (!lg) return;
+      const mod = lg.displayName || lg.fileName;
+      const dt = (lg.parsed && lg.parsed.logDate) ? String(lg.parsed.logDate).slice(0, 7) : "";
+      state.draftHistory.unshift({ module: mod, date: dt, summary: "", logId: lid });
+      renderDraftHistory();
+      renderAutoMatchedLogs(card, list);
+      showToast(`已将《${mod}》收入履历（记得点下方保存修改）`);
+    });
+  });
 }
 
 function renderDraftHistory() {
