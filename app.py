@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import urllib.parse
+import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,6 +29,7 @@ from core.log_reader import export_colored_log_html, parse_log_entries, read_log
 from core.parser import safe_zip_read
 from core.scanner import scan_library
 from core.store import Store
+from core.updater import APP_VERSION, RELEASES_PAGE_URL, check_for_updates
 
 if getattr(sys, "frozen", False):
     APP_DIR = Path(sys.executable).resolve().parent
@@ -578,6 +580,19 @@ class DesktopApi:
 
     def update_lan_options(self, allow_upload: bool = False, pin: str = "") -> dict[str, Any]:
         return self.lan_mgr.update_options(allow_upload=allow_upload, pin=pin)
+
+    def get_app_version(self) -> dict[str, Any]:
+        return {"ok": True, "version": APP_VERSION, "releasesPageUrl": RELEASES_PAGE_URL}
+
+    def check_updates(self) -> dict[str, Any]:
+        return check_for_updates(APP_VERSION)
+
+    def open_external_url(self, url: str) -> dict[str, Any]:
+        clean = str(url or "").strip()
+        if not (clean.startswith("https://") or clean.startswith("http://")):
+            return {"ok": False, "error": "不支持的链接"}
+        webbrowser.open(clean)
+        return {"ok": True}
 
     def bind_window(self, window: webview.Window) -> None:
         self._window = window

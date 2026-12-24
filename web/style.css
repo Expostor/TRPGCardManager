@@ -2109,3 +2109,49 @@ body.web-mode .desktop-only {
   color: var(--text-muted);
   line-height: 1.55;
 }
+
+
+/* ==================== Update Check Modal & Badge ==================== */
+.update-pill-btn {
+  color: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border)) !important;
+  background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
+  font-weight: 600;
+}
+
+.update-status-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.update-status-card.has-update {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-surface));
+}
+
+.update-status-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.update-notes-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.update-notes-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-main);
+  max-height: 240px;
+  overflow-y: auto;
+}

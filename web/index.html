@@ -134,6 +134,7 @@
           </div>
 
           <button class="btn ghost" id="btn-batch-mode" aria-pressed="false" title="开启多选以批量修改分类或标签">☑ 批量整理</button>
+          <button class="btn ghost update-pill-btn" id="btn-update-badge" hidden title="发现新版本，点击查看更新详情">✨ 新版本</button>
           <button class="btn ghost" id="btn-lan-share" title="开启局域网手机扫码浏览与上传">📱 局域网</button>
           <button class="btn primary" id="btn-web-upload" hidden title="上传文件到电脑端对应文件夹">📤 上传文件</button>
           <button class="btn primary" id="btn-new-card">＋ 新增文件</button>
@@ -685,6 +686,7 @@
           <button type="button" class="btn small ghost" id="btn-clear-cache">🧹 清空缓存并重扫</button>
           <button type="button" class="btn small ghost" id="btn-reset-achievements">🏆 重新计算成就</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.2.0</span>)</button>
         </div>
       </div>
 
@@ -1055,6 +1057,31 @@
         <span class="mono-sub">随时可在「⚙️ 设置 → 外观与维护」中重新查看本教程</span>
         <div style="flex:1"></div>
         <button type="button" class="btn primary" id="btn-onboarding-done">知道了，开始使用！</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Update Check Dialog -->
+  <dialog id="update-dialog" class="modal" closedby="any" aria-labelledby="update-dialog-title">
+    <div class="modal-header">
+      <h2 id="update-dialog-title">🔄 软件更新检查</h2>
+      <button class="close-btn" data-close-dialog="update-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="edit-form modal-pad">
+      <div class="update-status-card" id="update-status-card">
+        <div class="update-status-title" id="update-status-title">正在连接 GitHub 检查最新版本…</div>
+        <div class="mono-sub" id="update-status-meta">当前版本：v1.2.0</div>
+      </div>
+      <div class="update-notes-box" id="update-notes-box" hidden>
+        <div class="field-label" style="margin-bottom:6px">更新日志</div>
+        <pre class="update-notes-pre" id="update-notes-pre"></pre>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" id="btn-update-recheck">↻ 重新检查</button>
+        <div style="flex:1"></div>
+        <button type="button" class="btn ghost" id="btn-update-open-page" hidden>前往 GitHub 页面</button>
+        <button type="button" class="btn primary" id="btn-update-download-zip" hidden>⬇️ 下载最新绿色版 (.zip)</button>
+        <button type="button" class="btn ghost" data-close-dialog="update-dialog">关闭</button>
       </div>
     </div>
   </dialog>

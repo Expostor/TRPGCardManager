@@ -2413,9 +2413,137 @@ function bindEvents() {
       }
     }
   });
-  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, and Mobile Drawer events
+  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, Update Check, and Mobile Drawer events
   bindLanAndSmartUpload();
   bindOnboarding();
+  bindUpdateChecker();
+}
+
+let latestUpdateResult = null;
+
+function renderUpdateDialog(res) {
+  const card = document.getElementById("update-status-card");
+  const titleEl = document.getElementById("update-status-title");
+  const metaEl = document.getElementById("update-status-meta");
+  const notesBox = document.getElementById("update-notes-box");
+  const notesPre = document.getElementById("update-notes-pre");
+  const pageBtn = document.getElementById("btn-update-open-page");
+  const zipBtn = document.getElementById("btn-update-download-zip");
+  const badgeBtn = document.getElementById("btn-update-badge");
+
+  card.classList.remove("has-update");
+  notesBox.hidden = true;
+  pageBtn.hidden = true;
+  zipBtn.hidden = true;
+
+  if (!res) {
+    titleEl.textContent = "正在连接 GitHub 检查最新版本…";
+    return;
+  }
+
+  if (!res.ok) {
+    titleEl.textContent = "检查更新失败";
+    metaEl.textContent = res.error || "无法连接到 GitHub";
+    if (res.releasesPageUrl) {
+      pageBtn.hidden = false;
+      pageBtn.dataset.url = res.releasesPageUrl;
+    }
+    return;
+  }
+
+  if (res.hasUpdate) {
+    card.classList.add("has-update");
+    titleEl.textContent = `✨ 发现新版本 v${res.latestVersion}`;
+    metaEl.textContent = `当前版本：v${res.currentVersion} → 最新版本：v${res.latestVersion}${res.publishedAt ? `（发布于 ${res.publishedAt}）` : ""}`;
+    if (res.notes) {
+      notesBox.hidden = false;
+      notesPre.textContent = res.notes;
+    }
+    if (res.htmlUrl) {
+      pageBtn.hidden = false;
+      pageBtn.dataset.url = res.htmlUrl;
+    }
+    if (res.downloadUrl) {
+      zipBtn.hidden = false;
+      zipBtn.dataset.url = res.downloadUrl;
+    }
+    if (badgeBtn) {
+      badgeBtn.hidden = false;
+      badgeBtn.textContent = `✨ 新版本 v${res.latestVersion}`;
+    }
+  } else {
+    titleEl.textContent = `✅ 当前已是最新版本（v${res.currentVersion}）`;
+    metaEl.textContent = res.latestVersion
+      ? `GitHub 最新正式版：v${res.latestVersion}${res.publishedAt ? `（${res.publishedAt}）` : ""}`
+      : "暂无更新";
+    if (res.htmlUrl) {
+      pageBtn.hidden = false;
+      pageBtn.dataset.url = res.htmlUrl;
+    }
+    if (badgeBtn) badgeBtn.hidden = true;
+  }
+}
+
+async function runUpdateCheck(silent = false) {
+  if (isWebMode || !api() || !api().check_updates) return;
+  if (!silent) {
+    renderUpdateDialog(null);
+    const dlg = document.getElementById("update-dialog");
+    if (dlg && !dlg.open) dlg.showModal();
+  }
+  const res = await api().check_updates();
+  latestUpdateResult = res;
+  if (!silent) {
+    renderUpdateDialog(res);
+  } else if (res && res.ok && res.hasUpdate) {
+    const badgeBtn = document.getElementById("btn-update-badge");
+    if (badgeBtn) {
+      badgeBtn.hidden = false;
+      badgeBtn.textContent = `✨ 新版本 v${res.latestVersion}`;
+    }
+  }
+}
+
+function bindUpdateChecker() {
+  const checkBtn = document.getElementById("btn-check-updates");
+  const badgeBtn = document.getElementById("btn-update-badge");
+  const recheckBtn = document.getElementById("btn-update-recheck");
+  const pageBtn = document.getElementById("btn-update-open-page");
+  const zipBtn = document.getElementById("btn-update-download-zip");
+
+  if (checkBtn) {
+    checkBtn.addEventListener("click", () => {
+      const setDlg = document.getElementById("settings-dialog");
+      if (setDlg && setDlg.open) setDlg.close();
+      runUpdateCheck(false);
+    });
+  }
+  if (badgeBtn) {
+    badgeBtn.addEventListener("click", () => {
+      if (latestUpdateResult) {
+        renderUpdateDialog(latestUpdateResult);
+        document.getElementById("update-dialog").showModal();
+      } else {
+        runUpdateCheck(false);
+      }
+    });
+  }
+  if (recheckBtn) recheckBtn.addEventListener("click", () => runUpdateCheck(false));
+  if (pageBtn) {
+    pageBtn.addEventListener("click", () => {
+      if (pageBtn.dataset.url && api() && api().open_external_url) {
+        api().open_external_url(pageBtn.dataset.url);
+      }
+    });
+  }
+  if (zipBtn) {
+    zipBtn.addEventListener("click", () => {
+      if (zipBtn.dataset.url && api() && api().open_external_url) {
+        api().open_external_url(zipBtn.dataset.url);
+        showToast("已开始在浏览器下载最新绿色版压缩包");
+      }
+    });
+  }
 }
 
 let onboardingShownThisSession = false;
@@ -2960,6 +3088,13 @@ function init() {
         onboardingShownThisSession = true;
         openOnboardingDialog();
       }
+      if (api().get_app_version) {
+        api().get_app_version().then((v) => {
+          const lbl = document.getElementById("app-version-label");
+          if (lbl && v && v.version) lbl.textContent = `v${v.version}`;
+        });
+      }
+      setTimeout(() => runUpdateCheck(true), 2500);
     });
     window.addEventListener("focus", checkDirChanges);
     setInterval(checkDirChanges, 6000);
@@ -2973,6 +3108,13 @@ function init() {
           onboardingShownThisSession = true;
           openOnboardingDialog();
         }
+        if (api().get_app_version) {
+          api().get_app_version().then((v) => {
+            const lbl = document.getElementById("app-version-label");
+            if (lbl && v && v.version) lbl.textContent = `v${v.version}`;
+          });
+        }
+        setTimeout(() => runUpdateCheck(true), 2500);
       });
       window.addEventListener("focus", checkDirChanges);
       setInterval(checkDirChanges, 6000);
