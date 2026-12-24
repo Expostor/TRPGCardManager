@@ -1115,27 +1115,37 @@ function openDetailDialog(cardId) {
   document.getElementById("detail-dialog").showModal();
 }
 
-function _extractCardMatchNames(card) {
+const DICE_SPEAKER_RE = /(骰|公骰|三号机|二号机|一号机|bot|dice|海豹|kp|gm|旁白|系统)/i;
+
+function _normMatchName(s) {
+  return String(s || "")
+    .trim()
+    .replace(/^[<\[\(（【]+|[>\]\)）】]+$/g, "")
+    .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, "")
+    .replace(/^\s*(coc|dnd|红心杯|空想杯|胜率杯|无限)[—\-_\s]+/i, "")
+    .trim()
+    .toLowerCase();
+}
+
+function _splitNameTokens(normStr) {
+  return normStr.split(/[·・.\s\-_/]+/).filter((t) => t.length >= 2);
+}
+
+function _extractCardFullNames(card) {
   const stopWords = new Set(["角色卡", "人物卡", "空白卡", "白卡", "模板", "调查员", "未命名", "副本"]);
-  const rawNames = [];
-  if (card?.parsed?.name) rawNames.push(String(card.parsed.name));
-  if (card?.displayName) rawNames.push(String(card.displayName));
-  const out = new Set();
-  for (const raw of rawNames) {
-    const cleaned = raw
-      .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, "")
-      .replace(/^\s*(coc|dnd|红心杯|空想杯|胜率杯|无限)[—\-_\s]+/i, "")
-      .trim();
-    if (cleaned.length >= 2 && !stopWords.has(cleaned)) out.add(cleaned.toLowerCase());
-    const parts = cleaned.split(/[·・\s\-_/]+/).filter((s) => s.length >= 2 && !stopWords.has(s));
-    for (const p of parts) out.add(p.toLowerCase());
+  const out = [];
+  for (const raw of [card?.parsed?.name, card?.displayName]) {
+    const n = _normMatchName(raw);
+    if (n.length >= 2 && !stopWords.has(n) && !out.includes(n)) {
+      out.push(n);
+    }
   }
-  return Array.from(out);
+  return out;
 }
 
 function findMatchedLogsForCard(card) {
-  const names = _extractCardMatchNames(card);
-  if (!names.length) return [];
+  const fullNames = _extractCardFullNames(card);
+  if (!fullNames.length) return [];
   const logs = (state.library.cards || []).filter((c) => c.kind === "log");
   const matched = [];
   for (const lg of logs) {
@@ -1143,17 +1153,31 @@ function findMatchedLogsForCard(card) {
     const speakers = Array.isArray(p.allSpeakers) && p.allSpeakers.length ? p.allSpeakers : p.topSpeakers || [];
     let hitSpeaker = "";
     for (const sp of speakers) {
-      const spLow = String(sp || "").toLowerCase().trim();
-      if (spLow.length < 2) continue;
-      if (names.some((nm) => spLow.includes(nm) || (spLow.length >= 2 && nm.includes(spLow)))) {
-        hitSpeaker = sp;
+      const rawSp = String(sp || "").trim();
+      if (!rawSp || DICE_SPEAKER_RE.test(rawSp)) continue;
+      const sn = _normMatchName(rawSp);
+      if (sn.length < 2) continue;
+      const st = _splitNameTokens(sn);
+      let ok = false;
+      for (const fn of fullNames) {
+        const ft = _splitNameTokens(fn);
+        if (sn === fn) {
+          ok = true;
+          break;
+        }
+        if (ft.length === 1 && st.includes(fn)) {
+          ok = true;
+          break;
+        }
+        if (st.length === 1 && ft.includes(sn)) {
+          ok = true;
+          break;
+        }
+      }
+      if (ok) {
+        hitSpeaker = rawSp;
         break;
       }
-    }
-    if (!hitSpeaker) {
-      const titleLow = `${lg.displayName || ""} ${lg.fileName || ""}`.toLowerCase();
-      const hitName = names.find((nm) => nm.length >= 2 && titleLow.includes(nm));
-      if (hitName) hitSpeaker = hitName;
     }
     if (hitSpeaker) {
       matched.push({ log: lg, matchedBy: hitSpeaker });
