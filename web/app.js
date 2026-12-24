@@ -2413,8 +2413,71 @@ function bindEvents() {
       }
     }
   });
-  // Bind LAN Share, Smart Drag & Drop Upload, and Mobile Drawer events
+  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, and Mobile Drawer events
   bindLanAndSmartUpload();
+  bindOnboarding();
+}
+
+let onboardingShownThisSession = false;
+
+function openOnboardingDialog() {
+  const dlg = document.getElementById("onboarding-dialog");
+  if (!dlg) return;
+  const cfg = (state.library && state.library.config) || {};
+  const dirEl = document.getElementById("onboarding-default-dirs");
+  if (dirEl && cfg.sourceDir) {
+    dirEl.textContent = `当前人物卡目录：${cfg.sourceDir}`;
+  }
+  if (!dlg.open) dlg.showModal();
+}
+
+async function dismissOnboardingDialog() {
+  const dlg = document.getElementById("onboarding-dialog");
+  if (dlg && dlg.open) dlg.close();
+  onboardingShownThisSession = true;
+  if (!isWebMode && api() && api().update_config) {
+    const res = await api().update_config({ onboardingDone: true });
+    if (res && res.ok && res.library) {
+      state.library = res.library;
+    }
+  }
+}
+
+function bindOnboarding() {
+  const doneBtn = document.getElementById("btn-onboarding-done");
+  const closeX = document.getElementById("btn-onboarding-close-x");
+  const reopenBtn = document.getElementById("btn-open-onboarding");
+  const pickDirBtn = document.getElementById("btn-onboard-pick-dir");
+  const importBtn = document.getElementById("btn-onboard-import");
+
+  if (doneBtn) doneBtn.addEventListener("click", dismissOnboardingDialog);
+  if (closeX) closeX.addEventListener("click", dismissOnboardingDialog);
+  if (reopenBtn) {
+    reopenBtn.addEventListener("click", () => {
+      const setDlg = document.getElementById("settings-dialog");
+      if (setDlg && setDlg.open) setDlg.close();
+      openOnboardingDialog();
+    });
+  }
+  if (pickDirBtn) {
+    pickDirBtn.addEventListener("click", async () => {
+      if (isWebMode) return;
+      const res = await api().pick_directory("sourceDir");
+      if (res && res.ok) {
+        state.library = res.library;
+        renderAll();
+        showToast("已切换到你的人物卡文件夹！");
+        await dismissOnboardingDialog();
+      }
+    });
+  }
+  if (importBtn) {
+    importBtn.addEventListener("click", async () => {
+      await dismissOnboardingDialog();
+      const inp = document.getElementById("smart-file-input");
+      if (inp) inp.click();
+    });
+  }
 }
 
 function openLanAuthDialog() {
@@ -2892,7 +2955,12 @@ function init() {
   bindEvents();
 
   if (window.pywebview && window.pywebview.api) {
-    loadLibrary(false);
+    loadLibrary(false).then(() => {
+      if (!onboardingShownThisSession && state.library && state.library.config && state.library.config.onboardingDone === false) {
+        onboardingShownThisSession = true;
+        openOnboardingDialog();
+      }
+    });
     window.addEventListener("focus", checkDirChanges);
     setInterval(checkDirChanges, 6000);
   } else {
@@ -2900,7 +2968,12 @@ function init() {
     window.addEventListener("pywebviewready", () => {
       desktopReady = true;
       isWebMode = false;
-      loadLibrary(false);
+      loadLibrary(false).then(() => {
+        if (!onboardingShownThisSession && state.library && state.library.config && state.library.config.onboardingDone === false) {
+          onboardingShownThisSession = true;
+          openOnboardingDialog();
+        }
+      });
       window.addEventListener("focus", checkDirChanges);
       setInterval(checkDirChanges, 6000);
     });

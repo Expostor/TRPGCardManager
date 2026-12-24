@@ -684,6 +684,7 @@
           <button type="button" class="btn small ghost" data-open-dir="data">📂 打开数据目录 (data/)</button>
           <button type="button" class="btn small ghost" id="btn-clear-cache">🧹 清空缓存并重扫</button>
           <button type="button" class="btn small ghost" id="btn-reset-achievements">🏆 重新计算成就</button>
+          <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
         </div>
       </div>
 
@@ -1008,6 +1009,54 @@
         <button type="submit" class="btn primary">验证进入</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Onboarding / Quick Start Guide Dialog -->
+  <dialog id="onboarding-dialog" class="modal" closedby="any" aria-labelledby="onboarding-title">
+    <div class="modal-header">
+      <h2 id="onboarding-title">👋 欢迎来到跑团人物卡管理器</h2>
+      <button class="close-btn" id="btn-onboarding-close-x" aria-label="关闭">✕</button>
+    </div>
+    <div class="edit-form modal-pad">
+      <div class="onboarding-hero">
+        <div class="onboarding-hero-title">已为你自动准备好默认文件夹，现在就能直接用！</div>
+        <div class="mono-sub" id="onboarding-default-dirs">默认位置：程序目录 / library（含 人物卡 / 规则书 / 跑团Log）</div>
+        <div class="onboarding-quick-actions">
+          <button type="button" class="btn primary" id="btn-onboard-pick-dir">📂 选择我已有的人物卡文件夹</button>
+          <button type="button" class="btn ghost" id="btn-onboard-import">✨ 立即导入文件试试</button>
+        </div>
+      </div>
+
+      <div class="onboarding-steps">
+        <div class="onboarding-card">
+          <div class="onboarding-card-icon">📥</div>
+          <div>
+            <div class="onboarding-card-title">1. 直接拖文件进来就能识别</div>
+            <div class="onboarding-card-desc">把桌面或 QQ 里的 <code>.xlsx</code> / <code>.docx</code> / <code>.pdf</code> / <code>.txt</code> 直接拖进窗口任意位置，自动分流人物卡、规则书与跑团 Log，绝不破坏原文件。</div>
+          </div>
+        </div>
+        <div class="onboarding-card">
+          <div class="onboarding-card-icon">🎲</div>
+          <div>
+            <div class="onboarding-card-title">2. 单击看详情，双击开原文件</div>
+            <div class="onboarding-card-desc">自动解析 COC 人物卡属性、立绘与 <code>.st</code> 骰娘导入指令；支持跑团 Log 分角色染色阅读、隐藏场外 OOC、撕卡印章与分享卡导出。</div>
+          </div>
+        </div>
+        <div class="onboarding-card">
+          <div class="onboarding-card-icon">📱</div>
+          <div>
+            <div class="onboarding-card-title">3. 同 Wi-Fi 手机扫码也能看</div>
+            <div class="onboarding-card-desc">点顶栏「📱 局域网」开启共享，手机扫码即可浏览人物卡、抄 <code>.st</code>、读 Log，还可以按需设置口令或允许手机传文件。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="mono-sub">随时可在「⚙️ 设置 → 外观与维护」中重新查看本教程</span>
+        <div style="flex:1"></div>
+        <button type="button" class="btn primary" id="btn-onboarding-done">知道了，开始使用！</button>
+      </div>
+    </div>
   </dialog>
 
   <div class="toast-host" id="toast-host" aria-live="polite"></div>

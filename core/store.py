@@ -38,6 +38,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "lanPort": 18765,
     "lanAllowUpload": False,
     "lanPin": "",
+    "onboardingDone": False,
 }
 
 
@@ -53,6 +54,7 @@ class Store:
         self.parse_cache_path = self.data_dir / "parse_cache.json"
         self.achievements_path = self.data_dir / "achievements.json"
 
+        is_first_run = not self.config_path.exists()
         self.config: dict[str, Any] = self._load_json(self.config_path, DEFAULT_CONFIG.copy())
         for k, v in DEFAULT_CONFIG.items():
             if k == "profile":
@@ -62,6 +64,29 @@ class Store:
                 self.config["profile"] = prof
             else:
                 self.config.setdefault(k, v)
+
+        # Existing users upgrading from older versions already have sourceDir configured
+        if not is_first_run and str(self.config.get("sourceDir") or "").strip():
+            if "onboardingDone" not in self._load_json(self.config_path, {}):
+                self.config["onboardingDone"] = True
+                self.save_config()
+
+        # First-run zero-config setup: create default library/ folders beside the app
+        if is_first_run or not str(self.config.get("sourceDir") or "").strip():
+            lib_root = self.data_dir.parent / "library"
+            defaults = {
+                "sourceDir": lib_root / "人物卡",
+                "rulebookDir": lib_root / "规则书",
+                "logDir": lib_root / "跑团Log",
+            }
+            changed = False
+            for key, folder in defaults.items():
+                if not str(self.config.get(key) or "").strip():
+                    folder.mkdir(parents=True, exist_ok=True)
+                    self.config[key] = str(folder)
+                    changed = True
+            if changed or is_first_run:
+                self.save_config()
 
         self.meta: dict[str, dict[str, Any]] = self._load_json(self.meta_path, {})
         self.parse_cache: dict[str, dict[str, Any]] = self._load_json(self.parse_cache_path, {})
