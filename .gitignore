@@ -1,0 +1,20 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build & packaging
+build/
+dist/
+*.spec
+
+# User local data & caches
+data/
+exports/
+
+# OS & shortcuts
+*.lnk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

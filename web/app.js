@@ -1,0 +1,2379 @@
+const SYSTEM_COLORS = {
+  COC: "#5c9e82",
+  红心杯: "#d45c72",
+  空想杯: "#7b7be5",
+  胜率杯: "#d89238",
+  其他圣杯战: "#b2699e",
+  无限: "#4e92d4",
+  宝可梦: "#e09f3e",
+  最终物语: "#986ad6",
+  宏观界域: "#47a8bd",
+  "DND / PF": "#c86246",
+  蔚蓝档案: "#3fa4e8",
+  行于泰拉: "#7c8d9e",
+  诡秘: "#9c7056",
+  赛博朋克: "#e05a7a",
+  战锤: "#a85c48",
+  黑暗世界: "#6f6496",
+  问道寻仙: "#54a89c",
+};
+
+const KIND_LABELS = {
+  character: "角色卡",
+  template: "空白卡",
+  other: "杂项",
+  rulebook: "规则书",
+  log: "跑团Log",
+};
+
+const UI_STATE_KEY = "trpg_ui_state_v1";
+
+const TEXT_EXTS = new Set(["txt", "md", "log", "json"]);
+
+const state = {
+  library: { cards: [], systems: [], tags: [], stats: {}, config: {} },
+  filterKind: "character",
+  filterSystem: null,
+  filterTag: null,
+  filterExt: "all",
+  filterRipped: "all",
+  search: "",
+  sort: "mtime-desc",
+  view: "grid",
+  activeCardId: null,
+  draftHistory: [],
+  dirSignature: "",
+  renameTargetId: null,
+  contextTargetId: null,
+  textEditTargetId: null,
+  logReaderTargetId: null,
+  logReaderData: null,
+  logFilterSpeaker: null,
+  pendingDeleteIds: [],
+  artTargetCardId: null,
+  batchMode: false,
+  selectedIds: new Set(),
+  lastClickedId: null,
+  dragIds: [],
+};
+
+function api() {
+  return window.pywebview && window.pywebview.api;
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function getSysColor(sys) {
+  return SYSTEM_COLORS[sys] || "#b4834c";
+}
+
+function showToast(msg, isError = false) {
+  const host = document.getElementById("toast-host");
+  const el = document.createElement("div");
+  el.className = `toast${isError ? " error" : ""}`;
+  el.textContent = msg;
+  host.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, 2800);
+}
+
+/* Persist & restore UI filter/view state */
+function saveUiState() {
+  try {
+    localStorage.setItem(
+      UI_STATE_KEY,
+      JSON.stringify({
+        filterKind: state.filterKind,
+        filterSystem: state.filterSystem,
+        filterTag: state.filterTag,
+        filterExt: state.filterExt,
+        filterRipped: state.filterRipped,
+        sort: state.sort,
+        view: state.view,
+      })
+    );
+  } catch {}
+}
+
+function restoreUiState() {
+  try {
+    const raw = localStorage.getItem(UI_STATE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved.filterKind) state.filterKind = saved.filterKind;
+    if (saved.filterSystem !== undefined) state.filterSystem = saved.filterSystem;
+    if (saved.filterTag !== undefined) state.filterTag = saved.filterTag;
+    if (saved.filterExt) state.filterExt = saved.filterExt;
+    if (saved.filterRipped) state.filterRipped = saved.filterRipped;
+    if (saved.sort) state.sort = saved.sort;
+    if (saved.view === "grid" || saved.view === "list") state.view = saved.view;
+  } catch {}
+
+  document.getElementById("ext-filter").value = state.filterExt;
+  document.getElementById("ripped-filter").value = state.filterRipped;
+  document.getElementById("sort-select").value = state.sort;
+  syncViewButtons();
+}
+
+function syncViewButtons() {
+  const isGrid = state.view === "grid";
+  document.getElementById("view-grid").classList.toggle("active", isGrid);
+  document.getElementById("view-grid").setAttribute("aria-pressed", String(isGrid));
+  document.getElementById("view-list").classList.toggle("active", !isGrid);
+  document.getElementById("view-list").setAttribute("aria-pressed", String(!isGrid));
+}
+
+/* Dialog light-dismiss fallback for engines without closedby */
+function applyDialogOutsideClose(enabled) {
+  const val = enabled ? "any" : "closerequest";
+  document.querySelectorAll("dialog").forEach((dlg) => {
+    dlg.setAttribute("closedby", val);
+  });
+}
+
+function setupDialogs() {
+  document.querySelectorAll("dialog").forEach((dialog) => {
+    if (!("closedBy" in HTMLDialogElement.prototype)) {
+      dialog.addEventListener("click", (event) => {
+        if (dialog.getAttribute("closedby") === "closerequest") return;
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        const inside =
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width;
+        if (!inside) dialog.close();
+      });
+    }
+  });
+
+  document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-close-dialog");
+      const dlg = document.getElementById(id);
+      if (dlg && dlg.open) dlg.close();
+    });
+  });
+}
+
+/* Theme management following Modern Web Guidance */
+function getStoredTheme() {
+  try {
+    return localStorage.getItem("color-scheme") || "system";
+  } catch {
+    return "system";
+  }
+}
+
+function applyTheme(mode) {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (mode === "light" || mode === "dark") {
+    meta.content = mode;
+    try {
+      localStorage.setItem("color-scheme", mode);
+    } catch {}
+  } else {
+    meta.content = "light dark";
+    try {
+      localStorage.removeItem("color-scheme");
+    } catch {}
+  }
+  document.querySelectorAll('input[name="theme-mode"]').forEach((r) => {
+    r.checked = r.value === mode;
+  });
+}
+
+/* Selection & Batch Mode */
+function setBatchMode(enabled) {
+  state.batchMode = enabled;
+  document.body.classList.toggle("batch-mode", enabled);
+  const btn = document.getElementById("btn-batch-mode");
+  btn.classList.toggle("active-toggle", enabled);
+  btn.setAttribute("aria-pressed", String(enabled));
+  if (!enabled) {
+    state.selectedIds.clear();
+    state.lastClickedId = null;
+  }
+  updateBatchBar();
+  renderCards();
+}
+
+function toggleCardSelection(cardId, shiftKey = false) {
+  const visible = getFilteredCards();
+  if (shiftKey && state.lastClickedId) {
+    const idxA = visible.findIndex((c) => c.id === state.lastClickedId);
+    const idxB = visible.findIndex((c) => c.id === cardId);
+    if (idxA !== -1 && idxB !== -1) {
+      const [start, end] = idxA < idxB ? [idxA, idxB] : [idxB, idxA];
+      for (let i = start; i <= end; i++) {
+        state.selectedIds.add(visible[i].id);
+      }
+      state.lastClickedId = cardId;
+      updateBatchBar();
+      renderCards();
+      return;
+    }
+  }
+
+  if (state.selectedIds.has(cardId)) {
+    state.selectedIds.delete(cardId);
+  } else {
+    state.selectedIds.add(cardId);
+  }
+  state.lastClickedId = cardId;
+  if (state.selectedIds.size > 0 && !state.batchMode) {
+    state.batchMode = true;
+    document.body.classList.add("batch-mode");
+    const btn = document.getElementById("btn-batch-mode");
+    btn.classList.add("active-toggle");
+    btn.setAttribute("aria-pressed", "true");
+  }
+  updateBatchBar();
+  renderCards();
+}
+
+function updateBatchBar() {
+  const bar = document.getElementById("batch-bar");
+  const count = state.selectedIds.size;
+  if (count === 0 && !state.batchMode) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = count === 0;
+  document.getElementById("batch-count").textContent = `已选 ${count} 项`;
+}
+
+async function runBatchUpdate(ids, patch, successMsg) {
+  if (!ids || ids.length === 0) return;
+  const res = await api().batch_update_cards(ids, patch);
+  if (res.ok) {
+    state.library = res.library;
+    renderAll();
+    showToast(successMsg);
+  } else {
+    showToast(res.error || "批量操作失败", true);
+  }
+}
+
+/* Filtering & Sorting */
+function getFilteredCards() {
+  const q = state.search.trim().toLowerCase();
+  const list = state.library.cards.filter((c) => {
+    if (state.filterKind === "starred") {
+      if (!c.starred) return false;
+    } else if (state.filterKind === "all") {
+      if (c.kind === "rulebook" || c.kind === "log") return false;
+    } else {
+      if (c.kind !== state.filterKind) return false;
+    }
+    if (state.filterSystem && c.system !== state.filterSystem) return false;
+    if (state.filterTag && !(c.tags || []).includes(state.filterTag)) return false;
+    if (state.filterExt !== "all" && c.ext !== state.filterExt) return false;
+    if (state.filterRipped === "ripped" && !c.ripped) return false;
+    if (state.filterRipped === "alive" && c.ripped) return false;
+    if (q) {
+      const p = c.parsed || {};
+      const histText = (c.history || []).map((h) => `${h.module} ${h.summary}`).join(" ");
+      const hay = [
+        c.displayName,
+        c.fileName,
+        c.system,
+        ...(c.tags || []),
+        c.note || "",
+        histText,
+        p.name || "",
+        p.occupation || "",
+        p.era || "",
+        p.role || "",
+        p.alignment || "",
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  list.sort((a, b) => {
+    switch (state.sort) {
+      case "name-asc":
+        return a.displayName.localeCompare(b.displayName, "zh-CN");
+      case "system-asc":
+        return (
+          a.system.localeCompare(b.system, "zh-CN") ||
+          a.displayName.localeCompare(b.displayName, "zh-CN")
+        );
+      case "star-desc":
+        return Number(b.starred) - Number(a.starred) || b.mtime - a.mtime;
+      case "mtime-desc":
+      default:
+        return b.mtime - a.mtime;
+    }
+  });
+  return list;
+}
+
+function buildSubtitle(c) {
+  const p = c.parsed || {};
+  const parts = [];
+  if (p.name && p.name !== c.displayName) parts.push(p.name);
+  if (p.era) parts.push(p.era);
+  if (p.occupation) parts.push(p.occupation);
+  if (p.role) parts.push(p.role);
+  if (p.alignment) parts.push(p.alignment);
+  if (p.logDate) parts.push(p.logDate);
+  if (p.entryCount) parts.push(`${p.entryCount} 条发言`);
+  if (Array.isArray(p.topSpeakers) && p.topSpeakers.length > 0) {
+    parts.push(p.topSpeakers.slice(0, 3).join(" / "));
+  }
+  if (p.folder) parts.push(`目录：${p.folder}`);
+  if (parts.length > 0) return parts.join(" · ");
+  if (c.note) return c.note;
+  return c.fileName;
+}
+
+/* Drop target helper for sidebar nav items */
+function attachDropTarget(el, onDropIds) {
+  el.addEventListener("dragover", (e) => {
+    if (state.dragIds.length === 0) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    el.classList.add("drop-target");
+  });
+  el.addEventListener("dragleave", () => {
+    el.classList.remove("drop-target");
+  });
+  el.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    el.classList.remove("drop-target");
+    const ids = state.dragIds.slice();
+    state.dragIds = [];
+    if (ids.length > 0) {
+      await onDropIds(ids);
+    }
+  });
+}
+
+/* Render Profile Card */
+function renderProfile() {
+  const cfg = state.library.config || {};
+  const prof = cfg.profile || {};
+  const avatarUrl = prof.avatar || "/icon.png";
+  const nickname = prof.nickname || "调查员";
+  const bio = prof.bio || prof.roleTendency || "多规则跑团档案馆";
+
+  document.getElementById("sidebar-avatar").src = avatarUrl;
+  document.getElementById("sidebar-nickname").textContent = nickname;
+  document.getElementById("sidebar-bio").textContent = bio;
+
+  const navRb = document.getElementById("nav-rulebook");
+  if (navRb) navRb.hidden = cfg.rulebookEnabled === false;
+
+  const navLog = document.getElementById("nav-log");
+  if (navLog) navLog.hidden = cfg.logEnabled === false;
+
+  const achBtn = document.getElementById("btn-achievements");
+  if (achBtn) achBtn.hidden = cfg.achievementsEnabled === false;
+
+  document.body.classList.remove("density-compact", "density-comfortable");
+  if (cfg.cardDensity === "compact") document.body.classList.add("density-compact");
+  else if (cfg.cardDensity === "comfortable") document.body.classList.add("density-comfortable");
+
+  applyDialogOutsideClose(cfg.clickOutsideClose !== false);
+}
+
+/* Render Sidebar */
+function renderSidebar() {
+  renderProfile();
+  const s = state.library.stats || {};
+  document.getElementById("count-character").textContent = s.character ?? 0;
+  document.getElementById("count-template").textContent = s.template ?? 0;
+  document.getElementById("count-rulebook").textContent = s.rulebook ?? 0;
+  document.getElementById("count-log").textContent = s.log ?? 0;
+  document.getElementById("count-starred").textContent = s.starred ?? 0;
+  document.getElementById("count-other").textContent = s.other ?? 0;
+  document.getElementById("count-all").textContent = s.total ?? 0;
+
+  document.querySelectorAll(".nav-item[data-kind]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.kind === state.filterKind);
+  });
+
+  // Compute system counts scoped to rulebooks / logs / cards so sidebar numbers match current view
+  const inRulebooks = state.filterKind === "rulebook";
+  const inLogs = state.filterKind === "log";
+  const scopedCards = (state.library.cards || []).filter((c) => {
+    if (inRulebooks) return c.kind === "rulebook";
+    if (inLogs) return c.kind === "log";
+    return c.kind !== "rulebook" && c.kind !== "log";
+  });
+  const scopedMap = {};
+  scopedCards.forEach((c) => {
+    scopedMap[c.system] = (scopedMap[c.system] || 0) + 1;
+  });
+
+  const sysContainer = document.getElementById("system-list");
+  const allSysBtn = `<button class="nav-item${!state.filterSystem ? " active" : ""}" data-system="">
+    <span class="nav-name">全部规则</span>
+    <span class="badge">${scopedCards.length}</span>
+  </button>`;
+
+  const sysItems = (state.library.systems || [])
+    .filter((item) => (scopedMap[item.name] || 0) > 0 || state.filterSystem === item.name)
+    .map(
+      (item) => `<button class="nav-item${state.filterSystem === item.name ? " active" : ""}" data-system="${escapeHtml(item.name)}">
+        <span class="nav-name">${escapeHtml(item.name)}</span>
+        <span class="badge">${scopedMap[item.name] || 0}</span>
+      </button>`
+    )
+    .join("");
+  sysContainer.innerHTML = allSysBtn + sysItems;
+
+  sysContainer.querySelectorAll(".nav-item[data-system]").forEach((btn) => {
+    const sysName = btn.dataset.system || null;
+    btn.addEventListener("click", () => {
+      state.filterSystem = sysName;
+      saveUiState();
+      renderAll();
+    });
+    if (sysName) {
+      attachDropTarget(btn, async (ids) => {
+        await runBatchUpdate(ids, { system: sysName }, `已将 ${ids.length} 项移至「${sysName}」`);
+      });
+    }
+  });
+
+  // Tags
+  const tags = state.library.tags || [];
+  const tagSection = document.getElementById("tag-section");
+  const tagList = document.getElementById("tag-list");
+  if (tags.length === 0) {
+    tagSection.hidden = true;
+  } else {
+    tagSection.hidden = false;
+    tagList.innerHTML = tags
+      .map(
+        (t) => `<button class="tag-chip${state.filterTag === t.name ? " active" : ""}" data-tag="${escapeHtml(t.name)}">#${escapeHtml(t.name)} (${t.count})</button>`
+      )
+      .join("");
+    tagList.querySelectorAll(".tag-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.tag;
+        state.filterTag = state.filterTag === name ? null : name;
+        saveUiState();
+        renderAll();
+      });
+    });
+  }
+
+  // Update datalist & batch system select & context submenu
+  const sysNames = (state.library.systems || []).map((x) => x.name);
+  document.getElementById("systems-datalist").innerHTML = sysNames
+    .map((n) => `<option value="${escapeHtml(n)}"></option>`)
+    .join("");
+
+  const batchSysSel = document.getElementById("batch-system-select");
+  batchSysSel.innerHTML =
+    `<option value="">移至规则…</option>` +
+    sysNames.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join("");
+
+  const ctxSub = document.getElementById("ctx-system-submenu");
+  ctxSub.innerHTML = sysNames
+    .map((n) => `<button class="ctx-item" data-ctx-sys="${escapeHtml(n)}">${escapeHtml(n)}</button>`)
+    .join("");
+  ctxSub.querySelectorAll("[data-ctx-sys]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const targetSys = btn.dataset.ctxSys;
+      const ids = getContextActionIds();
+      hideContextMenu();
+      await runBatchUpdate(ids, { system: targetSys }, `已将 ${ids.length} 项移至「${targetSys}」`);
+    });
+  });
+}
+
+/* Render Active Filter Pills & Summary */
+function renderStatusBar(shownCount) {
+  const pills = [];
+  if (state.filterSystem) {
+    pills.push(
+      `<span class="filter-pill">规则: ${escapeHtml(state.filterSystem)} <button data-clear="system" aria-label="清除规则筛选">✕</button></span>`
+    );
+  }
+  if (state.filterTag) {
+    pills.push(
+      `<span class="filter-pill">标签: #${escapeHtml(state.filterTag)} <button data-clear="tag" aria-label="清除标签筛选">✕</button></span>`
+    );
+  }
+  if (state.filterExt !== "all") {
+    pills.push(
+      `<span class="filter-pill">格式: .${escapeHtml(state.filterExt)} <button data-clear="ext" aria-label="清除格式筛选">✕</button></span>`
+    );
+  }
+  if (state.filterRipped === "ripped") {
+    pills.push(
+      `<span class="filter-pill">💀 仅看已撕卡 <button data-clear="ripped" aria-label="清除撕卡筛选">✕</button></span>`
+    );
+  } else if (state.filterRipped === "alive") {
+    pills.push(
+      `<span class="filter-pill">隐藏已撕卡 <button data-clear="ripped" aria-label="清除撕卡筛选">✕</button></span>`
+    );
+  }
+  const activeEl = document.getElementById("active-filters");
+  activeEl.innerHTML = pills.join("");
+  activeEl.querySelectorAll("button[data-clear]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.clear;
+      if (k === "system") state.filterSystem = null;
+      if (k === "tag") state.filterTag = null;
+      if (k === "ext") {
+        state.filterExt = "all";
+        document.getElementById("ext-filter").value = "all";
+      }
+      if (k === "ripped") {
+        state.filterRipped = "all";
+        document.getElementById("ripped-filter").value = "all";
+      }
+      saveUiState();
+      renderAll();
+    });
+  });
+
+  const hiddenBak = state.library.stats?.backupsHidden || 0;
+  const bakNote = hiddenBak > 0 ? `（已隐藏 ${hiddenBak} 个备份）` : "";
+  document.getElementById("result-summary").textContent = `显示 ${shownCount} 项${bakNote}`;
+}
+
+/* Render Cards / List */
+function renderCards() {
+  const container = document.getElementById("cards-container");
+  const emptyState = document.getElementById("empty-state");
+  const cards = getFilteredCards();
+
+  // Prune selectedIds that no longer exist in library
+  const validIds = new Set(state.library.cards.map((c) => c.id));
+  for (const id of Array.from(state.selectedIds)) {
+    if (!validIds.has(id)) state.selectedIds.delete(id);
+  }
+  updateBatchBar();
+  renderStatusBar(cards.length);
+
+  if (cards.length === 0) {
+    container.innerHTML = "";
+    const emptyText = document.getElementById("empty-text");
+    const emptyBtn = document.getElementById("btn-clear-filters");
+    if (state.filterKind === "log" && !state.filterSystem && !state.search) {
+      emptyText.textContent = "跑团 Log 库还是空的，点击右上角「＋ 新增文件」导入或粘贴你的第一篇跑团记录吧！";
+      emptyBtn.textContent = "📜 导入 / 粘贴第一篇 Log";
+      emptyBtn.dataset.mode = "add-log";
+    } else {
+      emptyText.textContent = "当前筛选条件下没有找到文件";
+      emptyBtn.textContent = "清空筛选条件";
+      emptyBtn.dataset.mode = "clear";
+    }
+    emptyState.hidden = false;
+    return;
+  }
+  emptyState.hidden = true;
+
+  if (state.view === "grid") {
+    container.className = "cards-grid";
+    container.innerHTML = cards
+      .map((c) => {
+        const sysColor = getSysColor(c.system);
+        const sub = buildSubtitle(c);
+        const initial = (c.displayName || "?").slice(0, 1).toUpperCase();
+        const selected = state.selectedIds.has(c.id);
+        const coverHtml = c.coverUrl
+          ? `<img src="${escapeHtml(c.coverUrl)}" alt="${escapeHtml(c.displayName)}" loading="lazy" draggable="false" />`
+          : `<div class="card-cover-fallback">
+              <div class="fallback-monogram">${escapeHtml(initial)}</div>
+              <span class="fallback-ext">.${escapeHtml(c.ext)}</span>
+            </div>`;
+        const tagHtml = (c.tags || [])
+          .slice(0, 3)
+          .map((t) => `<span class="pill tag">#${escapeHtml(t)}</span>`)
+          .join("");
+        const histCount = (c.history || []).length;
+        const histHtml = histCount > 0 ? `<span class="pill">📖 ${histCount}团</span>` : "";
+        const ribbonHtml = c.ripped ? `<div class="ripped-ribbon">已 撕 卡 · R.I.P</div>` : "";
+
+        return `<article class="card${selected ? " selected" : ""}${c.ripped ? " ripped" : ""}" data-id="${escapeHtml(c.id)}" draggable="true" style="--sys-color:${sysColor}">
+          <div class="card-cover">
+            ${coverHtml}
+            ${ribbonHtml}
+            <button class="card-select-badge" data-action="select" title="勾选/取消勾选" aria-label="选择">
+              ${selected ? "✓" : ""}
+            </button>
+            <button class="card-star${c.starred ? " starred" : ""}" data-action="star" title="收藏/取消收藏" aria-label="收藏">
+              ${c.starred ? "★" : "☆"}
+            </button>
+            <button class="card-quick-open" data-action="open" title="用本地软件打开">打开</button>
+          </div>
+          <div class="card-body">
+            <h3 class="card-title" title="${escapeHtml(c.displayName)}">${escapeHtml(c.displayName)}</h3>
+            <div class="card-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</div>
+            <div class="card-pills">
+              <span class="pill sys">${escapeHtml(c.system)}</span>
+              ${histHtml}
+              <span class="pill">.${escapeHtml(c.ext)}</span>
+              ${tagHtml}
+            </div>
+            <div class="card-footer-meta">
+              <span>${escapeHtml(c.mtimeText)}</span>
+              <span>${formatSize(c.size)}</span>
+            </div>
+          </div>
+        </article>`;
+      })
+      .join("");
+  } else {
+    container.className = "cards-list";
+    container.innerHTML = cards
+      .map((c) => {
+        const sysColor = getSysColor(c.system);
+        const sub = buildSubtitle(c);
+        const initial = (c.displayName || "?").slice(0, 1).toUpperCase();
+        const selected = state.selectedIds.has(c.id);
+        const thumbHtml = c.coverUrl
+          ? `<img src="${escapeHtml(c.coverUrl)}" alt="" loading="lazy" draggable="false" />`
+          : escapeHtml(initial);
+        const tagsText = (c.tags || []).map((t) => `#${t}`).join(" ");
+        return `<div class="list-row${selected ? " selected" : ""}" data-id="${escapeHtml(c.id)}" draggable="true" style="--sys-color:${sysColor}">
+          <div class="list-thumb" data-action="select" title="点击勾选">${selected ? "✓" : thumbHtml}</div>
+          <div class="list-title-col">
+            <div class="list-title">${c.ripped ? `<span class="pill st-dead" style="margin-right:6px">💀 已撕卡</span>` : ""}${escapeHtml(c.displayName)}</div>
+            <div class="list-sub">${escapeHtml(sub)}</div>
+          </div>
+          <div><span class="pill sys">${escapeHtml(c.system)}</span></div>
+          <div><span class="pill">.${escapeHtml(c.ext)}</span></div>
+          <div class="list-sub">${escapeHtml(tagsText || KIND_LABELS[c.kind] || "")}</div>
+          <div class="list-sub">${escapeHtml(c.mtimeText)}</div>
+          <div class="list-actions">
+            <button class="btn small ghost" data-action="star" title="收藏">${c.starred ? "★" : "☆"}</button>
+            <button class="btn small primary" data-action="open">打开</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  // Bind card events (click, dblclick, contextmenu, drag)
+  container.querySelectorAll("[data-id]").forEach((el) => {
+    const cardId = el.dataset.id;
+
+    el.addEventListener("click", (e) => {
+      hideContextMenu();
+      const actionBtn = e.target.closest("[data-action]");
+      if (actionBtn) {
+        e.stopPropagation();
+        const act = actionBtn.dataset.action;
+        if (act === "open") {
+          handleOpenFile(cardId);
+        } else if (act === "star") {
+          handleToggleStar(cardId);
+        } else if (act === "select") {
+          toggleCardSelection(cardId, e.shiftKey);
+        }
+        return;
+      }
+      if (state.batchMode || e.ctrlKey || e.metaKey || e.shiftKey) {
+        toggleCardSelection(cardId, e.shiftKey);
+        return;
+      }
+      openDetailDialog(cardId);
+    });
+
+    el.addEventListener("dblclick", (e) => {
+      if (e.target.closest("[data-action]") || state.batchMode) return;
+      const cardObj = state.library.cards.find((c) => c.id === cardId);
+      if (cardObj && cardObj.kind === "log") {
+        openLogReader(cardId);
+      } else {
+        handleOpenFile(cardId);
+      }
+    });
+
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      openContextMenu(e.clientX, e.clientY, cardId);
+    });
+
+    el.addEventListener("dragstart", (e) => {
+      hideContextMenu();
+      if (state.selectedIds.has(cardId) && state.selectedIds.size > 1) {
+        state.dragIds = Array.from(state.selectedIds);
+      } else {
+        state.dragIds = [cardId];
+      }
+      el.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", state.dragIds.join("\n"));
+    });
+
+    el.addEventListener("dragend", () => {
+      el.classList.remove("dragging");
+      state.dragIds = [];
+      document.querySelectorAll(".drop-target").forEach((n) => n.classList.remove("drop-target"));
+    });
+  });
+}
+
+function renderAll() {
+  renderSidebar();
+  renderCards();
+}
+
+/* Context Menu */
+function getContextActionIds() {
+  if (state.contextTargetId && state.selectedIds.has(state.contextTargetId) && state.selectedIds.size > 1) {
+    return Array.from(state.selectedIds);
+  }
+  return state.contextTargetId ? [state.contextTargetId] : [];
+}
+
+function openContextMenu(x, y, cardId) {
+  const card = state.library.cards.find((c) => c.id === cardId);
+  if (!card) return;
+  state.contextTargetId = cardId;
+
+  const isChar = card.kind === "character";
+  const isLog = card.kind === "log";
+  const isCardBucket = card.source !== "rulebooks" && card.source !== "logs";
+
+  const menu = document.getElementById("context-menu");
+  document.getElementById("ctx-star-btn").textContent = card.starred ? "☆ 取消收藏" : "★ 收藏";
+  document.getElementById("ctx-rip-btn").textContent = card.ripped ? "✨ 取消撕卡标记" : "💀 标记已撕卡";
+  document.getElementById("ctx-rip-btn").hidden = !isChar;
+  document.getElementById("ctx-export-btn").hidden = !isChar;
+  document.getElementById("ctx-export-html-btn").hidden = !isLog;
+  document.getElementById("ctx-kind-wrap").hidden = !isCardBucket;
+  document.getElementById("ctx-edit-text-btn").hidden = !TEXT_EXTS.has(card.ext);
+  document.getElementById("ctx-read-log-btn").hidden = !isLog;
+  document.getElementById("ctx-copy-st-btn").hidden = !(card.parsed && card.parsed.stCommand);
+
+  menu.hidden = false;
+  const mw = menu.offsetWidth || 190;
+  const mh = menu.offsetHeight || 280;
+  const left = Math.min(x, window.innerWidth - mw - 10);
+  const top = Math.min(y, window.innerHeight - mh - 10);
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+
+  // Flip submenu to the left if near right edge
+  const flipLeft = left + mw + 165 > window.innerWidth;
+  menu.querySelectorAll(".ctx-sub-wrap").forEach((w) => w.classList.toggle("flip-left", flipLeft));
+}
+
+function hideContextMenu() {
+  const menu = document.getElementById("context-menu");
+  if (menu) menu.hidden = true;
+}
+
+/* Rename Dialog */
+function openRenameDialog(cardId) {
+  const card = state.library.cards.find((c) => c.id === cardId);
+  if (!card) return;
+  state.renameTargetId = cardId;
+  const dotIdx = card.fileName.lastIndexOf(".");
+  const stem = dotIdx > 0 ? card.fileName.slice(0, dotIdx) : card.fileName;
+  const ext = dotIdx > 0 ? card.fileName.slice(dotIdx) : "";
+  const input = document.getElementById("rename-stem-input");
+  input.value = stem;
+  document.getElementById("rename-ext-badge").textContent = ext || "(无后缀)";
+  document.getElementById("rename-dialog").showModal();
+  input.focus();
+  input.select();
+}
+
+/* API Actions */
+async function loadLibrary(showNotice = false) {
+  try {
+    const data = await api().get_library();
+    state.library = data;
+    try {
+      state.dirSignature = await api().get_dir_signature();
+    } catch {}
+    if (data.error) {
+      showToast(data.error, true);
+    } else if (showNotice) {
+      showToast(`已刷新，共 ${data.stats.total} 份人物卡 · ${data.stats.rulebook || 0} 本规则书`);
+    }
+    if (Array.isArray(data.newlyUnlocked) && data.newlyUnlocked.length > 0) {
+      const msg =
+        data.newlyUnlocked.length === 1
+          ? `🏆 解锁成就：${data.newlyUnlocked[0].title}`
+          : `🏆 一次性解锁 ${data.newlyUnlocked.length} 项跑团成就！`;
+      showToast(msg);
+    }
+    renderAll();
+  } catch (err) {
+    showToast(`读取目录失败：${err}`, true);
+  }
+}
+
+async function copyStCommand(cardId) {
+  const card = state.library.cards.find((c) => c.id === cardId);
+  const cmd = card?.parsed?.stCommand;
+  if (!cmd) {
+    showToast("该人物卡没有可复制的 .st 指令", true);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(cmd);
+    showToast("已复制 .st 骰娘导入指令到剪贴板");
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = cmd;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    showToast("已复制 .st 骰娘导入指令到剪贴板");
+  }
+}
+
+async function checkDirChanges() {
+  const cfg = state.library.config || {};
+  if (cfg.autoWatch === false) return;
+  if (!api() || document.hidden || document.querySelector("dialog[open]")) return;
+  try {
+    const sig = await api().get_dir_signature();
+    if (sig && state.dirSignature && sig !== state.dirSignature) {
+      state.dirSignature = sig;
+      const data = await api().get_library();
+      state.library = data;
+      renderAll();
+      showToast("检测到文件夹变动，已自动刷新");
+    }
+  } catch {}
+}
+
+async function handleOpenFile(cardId) {
+  const res = await api().open_file(cardId);
+  if (!res.ok) showToast(res.error || "打开失败", true);
+}
+
+async function handleToggleStar(cardId) {
+  const card = state.library.cards.find((c) => c.id === cardId);
+  if (!card) return;
+  const res = await api().update_card(cardId, { starred: !card.starred });
+  if (res.ok) {
+    state.library = res.library;
+    renderAll();
+  }
+}
+
+async function handleToggleRip(cardId) {
+  const card = state.library.cards.find((c) => c.id === cardId);
+  if (!card) return;
+  const next = !card.ripped;
+  const res = await api().update_card(cardId, { ripped: next });
+  if (res.ok) {
+    state.library = res.library;
+    renderAll();
+    showToast(next ? "已标记为已撕卡" : "已取消撕卡标记");
+  }
+}
+
+async function handleExportPng(cardId) {
+  showToast("正在生成分享卡 PNG…");
+  const res = await api().export_card_png(cardId);
+  if (res.ok) {
+    showToast(`已导出：${res.fileName}`);
+  } else {
+    showToast(res.error || "导出失败", true);
+  }
+}
+
+/* Detail Dialog */
+function openDetailDialog(cardId) {
+  const card = state.library.cards.find((c) => c.id === cardId);
+  if (!card) return;
+  state.activeCardId = cardId;
+
+  document.getElementById("detail-title").textContent = card.displayName;
+  document.getElementById("detail-filename").textContent = card.fileName;
+
+  const img = document.getElementById("detail-cover-img");
+  const ph = document.getElementById("detail-cover-placeholder");
+  if (card.coverUrl) {
+    img.src = card.coverUrl;
+    img.hidden = false;
+    ph.hidden = true;
+  } else {
+    img.hidden = true;
+    ph.hidden = false;
+    document.getElementById("detail-cover-sys").textContent = card.system;
+  }
+
+  const isChar = card.kind === "character";
+  const isLog = card.kind === "log";
+  const isRulebook = card.kind === "rulebook";
+  const isCardBucket = !isLog && !isRulebook;
+
+  document.getElementById("detail-file-meta").innerHTML = `
+    <div>格式：.${escapeHtml(card.ext)} · ${formatSize(card.size)}</div>
+    <div>修改：${escapeHtml(card.mtimeText)}</div>
+  `;
+  document.getElementById("btn-detail-edit-text").hidden = !TEXT_EXTS.has(card.ext);
+  document.getElementById("btn-detail-read-log").hidden = !isLog;
+  document.getElementById("btn-detail-export-html").hidden = !isLog;
+  document.getElementById("btn-detail-export").hidden = !isChar;
+
+  // Toggle open-button emphasis: Log makes "染色阅读" primary, others make "打开原文件" primary
+  document.getElementById("btn-detail-open").className = isLog ? "btn ghost full" : "btn primary full";
+
+  // Hide embedded-image picker when file cannot contain embedded office media
+  const canEmb = card.ext === "xlsx" || card.ext === "docx";
+  document.getElementById("btn-emb-cover").hidden = !canEmb;
+  document.getElementById("btn-emb-cover").disabled = !canEmb;
+
+  // Type-specific form sections (no irrelevant fields on Log / Rulebook / Template)
+  document.getElementById("field-edit-kind").hidden = !isCardBucket;
+  document.getElementById("field-edit-ripped").hidden = !isChar;
+  document.getElementById("field-edit-history").hidden = !isChar;
+  document.getElementById("label-edit-starred").textContent =
+    card.kind === "template" ? "设为常用置顶模板" : isRulebook ? "收藏为常用规则书" : isLog ? "收藏这篇跑团 Log" : "收藏为常用角色";
+
+  // Parsed preview (COC stats / docx info)
+  const parsedBox = document.getElementById("detail-parsed-box");
+  const p = card.parsed || {};
+  const metaParts = [];
+  if (p.name) metaParts.push(`姓名：${p.name}`);
+  if (p.role) metaParts.push(`身份：${p.role}`);
+  if (p.occupation) metaParts.push(`职业：${p.occupation}`);
+  if (p.era) metaParts.push(`时代：${p.era}`);
+  if (p.age) metaParts.push(`年龄：${p.age}`);
+  if (p.gender) metaParts.push(`性别：${p.gender}`);
+  if (p.alignment) metaParts.push(`阵营：${p.alignment}`);
+  if (p.className) metaParts.push(`职阶：${p.className}`);
+  if (p.logTitle) metaParts.push(`识别模组：${p.logTitle}`);
+  if (p.logDate) metaParts.push(`日期：${p.logDate}`);
+  if (p.entryCount) metaParts.push(`发言：${p.entryCount} 条`);
+  if (p.charCount) metaParts.push(`字数：${Number(p.charCount).toLocaleString()}`);
+
+  const statEntries = Object.entries(p.stats || {});
+  const vitalEntries = Object.entries(p.vitals || {});
+  const speakerEntries = Array.isArray(p.topSpeakers) ? p.topSpeakers : [];
+
+  if (metaParts.length > 0 || statEntries.length > 0 || speakerEntries.length > 0) {
+    const stBtn = p.stCommand
+      ? `<button type="button" class="btn small primary" id="btn-copy-st-detail">📋 复制 .st 指令</button>`
+      : "";
+    const boxHeading = isLog ? "自动识别的跑团 Log 摘要" : "自动读取的档案信息";
+    let html = `<div class="parsed-head-row"><div class="parsed-title">${boxHeading}</div>${stBtn}</div>`;
+    if (metaParts.length > 0) {
+      html += `<div class="parsed-meta-line">${escapeHtml(metaParts.join("  ·  "))}</div>`;
+    }
+    if (statEntries.length > 0 || vitalEntries.length > 0) {
+      const cells = [...vitalEntries, ...statEntries]
+        .map(([k, v]) => `<div class="stat-cell"><span class="stat-k">${escapeHtml(k)}</span><span class="stat-v">${escapeHtml(v)}</span></div>`)
+        .join("");
+      html += `<div class="stats-grid">${cells}</div>`;
+    }
+    if (Array.isArray(p.topSkills) && p.topSkills.length > 0) {
+      const pills = p.topSkills
+        .map((sk) => `<span class="skill-pill">${escapeHtml(sk.name)} ${escapeHtml(sk.value)}</span>`)
+        .join("");
+      html += `<div class="skills-row">${pills}</div>`;
+    }
+    if (speakerEntries.length > 0) {
+      const pills = speakerEntries
+        .map((sp) => `<span class="skill-pill">${escapeHtml(sp)}</span>`)
+        .join("");
+      html += `<div class="skills-row">${pills}</div>`;
+    }
+    parsedBox.innerHTML = html;
+    parsedBox.hidden = false;
+    const copyBtn = document.getElementById("btn-copy-st-detail");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", () => copyStCommand(cardId));
+    }
+  } else {
+    parsedBox.hidden = true;
+  }
+
+  const coverBox = document.getElementById("detail-cover-box");
+  coverBox.classList.toggle("ripped", Boolean(card.ripped));
+  document.getElementById("detail-ripped-ribbon").hidden = !card.ripped;
+
+  document.getElementById("edit-name").value = card.displayName || "";
+  document.getElementById("edit-kind").value = card.kind || "character";
+  document.getElementById("edit-system").value = card.system || "";
+  document.getElementById("edit-ripped").checked = Boolean(card.ripped);
+  document.getElementById("edit-starred").checked = Boolean(card.starred);
+  document.getElementById("edit-tags").value = (card.tags || []).join(", ");
+  document.getElementById("edit-note").value = card.note || "";
+
+  state.draftHistory = (card.history || []).map((h) => ({ ...h }));
+  renderDraftHistory();
+  document.getElementById("hist-module-input").value = "";
+  document.getElementById("hist-date-input").value = "";
+  document.getElementById("hist-summary-input").value = "";
+
+  document.getElementById("detail-dialog").showModal();
+}
+
+function renderDraftHistory() {
+  const host = document.getElementById("edit-history-list");
+  if (!state.draftHistory.length) {
+    host.innerHTML = `<div class="mono-sub">暂无跑团履历，可在下方添加跑过的模组</div>`;
+    return;
+  }
+  host.innerHTML = state.draftHistory
+    .map(
+      (h, idx) => `<div class="history-item">
+        <div class="history-item-main">
+          <span class="history-mod">${escapeHtml(h.module)}</span>
+          ${h.date ? `<span class="history-date">${escapeHtml(h.date)}</span>` : ""}
+          ${h.summary ? `<span class="history-sum">· ${escapeHtml(h.summary)}</span>` : ""}
+        </div>
+        <button type="button" class="icon-mini-btn" data-del-hist="${idx}" title="删除这条记录">✕</button>
+      </div>`
+    )
+    .join("");
+  host.querySelectorAll("[data-del-hist]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.delHist);
+      state.draftHistory.splice(i, 1);
+      renderDraftHistory();
+    });
+  });
+}
+
+/* Create From Template Dialog */
+function renderTemplateOptions(query = "") {
+  const select = document.getElementById("tpl-select");
+  const q = query.trim().toLowerCase();
+  const templates = state.library.cards
+    .filter((c) => c.kind === "template")
+    .filter((c) => !q || c.fileName.toLowerCase().includes(q) || c.system.toLowerCase().includes(q))
+    .sort((a, b) => Number(b.starred) - Number(a.starred) || a.fileName.localeCompare(b.fileName, "zh-CN"));
+
+  select.innerHTML = templates
+    .map(
+      (t) => `<option value="${escapeHtml(t.id)}" data-system="${escapeHtml(t.system)}" data-ext="${escapeHtml(t.ext)}">${t.starred ? "★ " : ""}[${escapeHtml(t.system)}] ${escapeHtml(t.fileName)}</option>`
+    )
+    .join("");
+
+  if (templates.length > 0) {
+    select.selectedIndex = 0;
+    syncNewCardPrefix();
+  } else {
+    updateNewFilenamePreview();
+  }
+}
+
+function syncNewCardPrefix() {
+  const select = document.getElementById("tpl-select");
+  const opt = select.selectedOptions[0];
+  if (opt && opt.dataset.system) {
+    const sysInput = document.getElementById("new-system");
+    if (!sysInput.dataset.touched) {
+      sysInput.value = opt.dataset.system === "其他规则" ? "" : opt.dataset.system;
+    }
+  }
+  updateNewFilenamePreview();
+}
+
+function updateNewFilenamePreview() {
+  const select = document.getElementById("tpl-select");
+  const opt = select.selectedOptions[0];
+  const ext = opt ? `.${opt.dataset.ext}` : "";
+  const sys = document.getElementById("new-system").value.trim();
+  const name = document.getElementById("new-char-name").value.trim() || "角色名";
+  const stem = sys ? `${sys}——${name}` : name;
+  document.getElementById("new-filename-preview").textContent = opt ? `${stem}${ext}` : "请先选择模板";
+}
+
+function switchAddTab(tabName) {
+  document.querySelectorAll("[data-add-tab]").forEach((btn) => {
+    const active = btn.dataset.addTab === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll("[data-add-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.addPanel !== tabName;
+  });
+}
+
+function openNewCardDialog(initialTab = "template") {
+  document.getElementById("tpl-search").value = "";
+  const sysInput = document.getElementById("new-system");
+  delete sysInput.dataset.touched;
+  sysInput.value = "";
+  document.getElementById("new-char-name").value = "";
+  document.getElementById("new-text-name").value = "";
+  document.getElementById("new-text-content").value = "";
+  document.getElementById("new-log-title").value = "";
+  document.getElementById("new-log-system").value = "";
+  document.getElementById("new-log-content").value = "";
+  renderTemplateOptions("");
+  switchAddTab(initialTab);
+  document.getElementById("new-card-dialog").showModal();
+}
+
+/* Colored Log Reader */
+async function openLogReader(cardId) {
+  state.logReaderTargetId = cardId;
+  state.logFilterSpeaker = null;
+  document.getElementById("log-search-input").value = "";
+  document.getElementById("log-hide-ooc").checked = false;
+  document.getElementById("log-hide-dice").checked = false;
+  document.getElementById("log-reader-title").textContent = "📜 正在解析跑团 Log…";
+  document.getElementById("log-reader-meta").textContent = "";
+  document.getElementById("log-speakers-bar").innerHTML = "";
+  document.getElementById("log-entries-scroll").innerHTML = `<div class="mono-sub">加载中…</div>`;
+  document.getElementById("log-reader-dialog").showModal();
+
+  const res = await api().read_log_colored(cardId);
+  if (!res.ok) {
+    document.getElementById("log-reader-title").textContent = "解析失败";
+    document.getElementById("log-entries-scroll").innerHTML = `<div class="mono-sub">${escapeHtml(res.error || "无法读取")}</div>`;
+    return;
+  }
+  state.logReaderData = res;
+  const card = state.library.cards.find((c) => c.id === cardId);
+  const shownTitle = (card && card.displayName) || res.detectedTitle || res.title;
+  document.getElementById("log-reader-title").textContent = `📜 ${shownTitle}`;
+  document.getElementById("log-reader-meta").textContent =
+    `${res.fileName} · 共 ${res.totalEntries} 条发言 · ${res.speakers.length} 位角色 · ${res.charCount.toLocaleString()} 字${res.truncated ? "（已截取前 5000 条）" : ""}`;
+  document.getElementById("btn-log-edit-raw").hidden = !(card && TEXT_EXTS.has(card.ext));
+
+  renderLogSpeakers();
+  renderLogEntries();
+}
+
+function renderLogSpeakers() {
+  const data = state.logReaderData;
+  const bar = document.getElementById("log-speakers-bar");
+  if (!data || !data.speakers || data.speakers.length === 0) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const allBtn = `<button type="button" class="spk-chip${!state.logFilterSpeaker ? " active" : ""}" data-spk="">全部角色</button>`;
+  const items = data.speakers
+    .slice(0, 24)
+    .map(
+      (s) => `<button type="button" class="spk-chip${state.logFilterSpeaker === s.name ? " active" : ""}" data-spk="${escapeHtml(s.name)}">
+        <span class="spk-dot" style="background:${s.color}"></span>${escapeHtml(s.name)} (${s.count})
+      </button>`
+    )
+    .join("");
+  bar.innerHTML = allBtn + items;
+  bar.querySelectorAll(".spk-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.logFilterSpeaker = btn.dataset.spk || null;
+      renderLogSpeakers();
+      renderLogEntries();
+    });
+  });
+}
+
+function renderLogEntries() {
+  const data = state.logReaderData;
+  const host = document.getElementById("log-entries-scroll");
+  if (!data) return;
+  const q = document.getElementById("log-search-input").value.trim().toLowerCase();
+  const hideOoc = document.getElementById("log-hide-ooc").checked;
+  const hideDice = document.getElementById("log-hide-dice").checked;
+
+  const filtered = (data.entries || []).filter((e) => {
+    if (hideOoc && e.isOoc) return false;
+    if (hideDice && e.isDice) return false;
+    if (state.logFilterSpeaker && e.speaker !== state.logFilterSpeaker) return false;
+    if (q && !(e.text.toLowerCase().includes(q) || (e.speaker || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    host.innerHTML = `<div class="mono-sub">当前筛选条件下没有匹配的发言记录</div>`;
+    return;
+  }
+  host.innerHTML = filtered
+    .map((e) => {
+      const cls = `log-entry${e.isOoc ? " ooc" : ""}${e.isDice ? " dice" : ""}`;
+      const head = e.speaker
+        ? `<div class="log-entry-head"><span class="log-entry-spk">${escapeHtml(e.speaker)}</span><span class="log-entry-ts">${escapeHtml(e.time || "")}</span></div>`
+        : "";
+      return `<div class="${cls}" style="--spk-color:${e.color}">${head}<div class="log-entry-body">${escapeHtml(e.text)}</div></div>`;
+    })
+    .join("");
+}
+
+/* Text Editor Dialog */
+async function openTextEditor(cardId) {
+  const res = await api().read_text_file(cardId);
+  if (!res.ok) {
+    showToast(res.error || "读取文本失败", true);
+    return;
+  }
+  state.textEditTargetId = cardId;
+  document.getElementById("text-editor-filename").textContent = res.fileName;
+  document.getElementById("text-editor-area").value = res.content || "";
+  document.getElementById("text-editor-dialog").showModal();
+}
+
+/* Duplicate & Confirm Delete */
+async function handleDuplicateFile(cardId) {
+  const res = await api().duplicate_file(cardId);
+  if (res.ok) {
+    state.library = res.library;
+    renderAll();
+    showToast(`已复制副本「${res.newId}」`);
+  } else {
+    showToast(res.error || "复制失败", true);
+  }
+}
+
+function askDeleteFiles(ids) {
+  if (!ids || ids.length === 0) return;
+  state.pendingDeleteIds = ids.slice();
+  const msg =
+    ids.length === 1
+      ? `确定将「${ids[0]}」移入回收站吗？`
+      : `确定将选中的 ${ids.length} 个文件移入回收站吗？`;
+  document.getElementById("confirm-del-msg").textContent = msg;
+  document.getElementById("confirm-delete-dialog").showModal();
+}
+
+/* Art Gallery Picker */
+async function loadArtGallery(query = "") {
+  const grid = document.getElementById("art-grid");
+  grid.innerHTML = `<div class="mono-sub">加载图片中…</div>`;
+  const res = await api().list_art_images(query);
+  if (!res.ok) {
+    grid.innerHTML = `<div class="mono-sub">${escapeHtml(res.error || "图库不可用")}</div>`;
+    return;
+  }
+  document.getElementById("art-gallery-sub").textContent = `目录：${res.artDir}（显示 ${res.items.length} 张，点击即设为封面）`;
+  if (res.items.length === 0) {
+    grid.innerHTML = `<div class="mono-sub">没有找到匹配的图片</div>`;
+    return;
+  }
+  grid.innerHTML = res.items
+    .map(
+      (it) => `<button type="button" class="art-item" data-art-rel="${escapeHtml(it.rel)}" title="${escapeHtml(it.rel)}">
+        <img src="${escapeHtml(it.url)}" alt="${escapeHtml(it.name)}" loading="lazy" />
+        <div class="art-item-name">${escapeHtml(it.name)}</div>
+      </button>`
+    )
+    .join("");
+  grid.querySelectorAll(".art-item").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const rel = btn.dataset.artRel;
+      if (!state.artTargetCardId) return;
+      const r = await api().set_art_cover(state.artTargetCardId, rel);
+      if (r.ok) {
+        state.library = r.library;
+        document.getElementById("art-gallery-dialog").close();
+        renderAll();
+        const detailDlg = document.getElementById("detail-dialog");
+        if (detailDlg.open && state.activeCardId === state.artTargetCardId) {
+          openDetailDialog(state.artTargetCardId);
+        }
+        showToast("已应用图库封面");
+      } else {
+        showToast(r.error || "应用封面失败", true);
+      }
+    });
+  });
+}
+
+function openArtGallery(cardId) {
+  state.artTargetCardId = cardId;
+  document.getElementById("art-gallery-title").textContent = "从「跑团用图」选择封面";
+  const searchRow = document.getElementById("art-search-input").closest(".form-row");
+  if (searchRow) searchRow.hidden = false;
+  document.getElementById("art-search-input").value = "";
+  document.getElementById("art-gallery-dialog").showModal();
+  loadArtGallery("");
+}
+
+async function openEmbeddedGallery(cardId) {
+  state.artTargetCardId = cardId;
+  document.getElementById("art-gallery-title").textContent = "从人物卡内嵌图片中选择封面";
+  const searchRow = document.getElementById("art-search-input").closest(".form-row");
+  if (searchRow) searchRow.hidden = true;
+  const grid = document.getElementById("art-grid");
+  grid.innerHTML = `<div class="mono-sub">正在读取文件内嵌图片…</div>`;
+  document.getElementById("art-gallery-sub").textContent = "正在解析…";
+  document.getElementById("art-gallery-dialog").showModal();
+
+  const res = await api().list_embedded_images(cardId);
+  if (!res.ok) {
+    document.getElementById("art-gallery-sub").textContent = res.error || "读取失败";
+    grid.innerHTML = `<div class="mono-sub">${escapeHtml(res.error || "读取失败")}</div>`;
+    return;
+  }
+  document.getElementById("art-gallery-sub").textContent = `${res.fileName} · 共找到 ${res.items.length} 张内嵌图片，点击即可设为封面`;
+  if (res.items.length === 0) {
+    grid.innerHTML = `<div class="mono-sub">这份人物卡里没有内嵌图片，可以试试「图库选图」或「本地选图」</div>`;
+    return;
+  }
+  grid.innerHTML = res.items
+    .map(
+      (it) => `<button type="button" class="art-item" data-emb-path="${escapeHtml(it.mediaPath)}" title="${escapeHtml(it.name)} (${it.width}×${it.height})">
+        <img src="${escapeHtml(it.url)}" alt="${escapeHtml(it.name)}" loading="lazy" />
+        <div class="art-item-name">${escapeHtml(it.name)} · ${it.width}×${it.height}</div>
+      </button>`
+    )
+    .join("");
+  grid.querySelectorAll(".art-item").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const mpath = btn.dataset.embPath;
+      if (!state.artTargetCardId) return;
+      const r = await api().set_embedded_cover(state.artTargetCardId, mpath);
+      if (r.ok) {
+        state.library = r.library;
+        document.getElementById("art-gallery-dialog").close();
+        renderAll();
+        const detailDlg = document.getElementById("detail-dialog");
+        if (detailDlg.open && state.activeCardId === state.artTargetCardId) {
+          openDetailDialog(state.artTargetCardId);
+        }
+        showToast("已应用卡内图片作为封面");
+      } else {
+        showToast(r.error || "应用封面失败", true);
+      }
+    });
+  });
+}
+
+/* Stats Overview Dialog */
+function openStatsDialog() {
+  const cards = state.library.cards || [];
+  const s = state.library.stats || {};
+  const charCards = cards.filter((c) => c.kind === "character");
+
+  // System distribution for character cards
+  const sysMap = {};
+  charCards.forEach((c) => {
+    sysMap[c.system] = (sysMap[c.system] || 0) + 1;
+  });
+  const sysRows = Object.entries(sysMap).sort((a, b) => b[1] - a[1]);
+  const maxSys = sysRows[0]?.[1] || 1;
+
+  // COC average stats & occupations
+  const cocCards = charCards.filter((c) => c.parsed && c.parsed.stats);
+  const statSums = {};
+  const statCounts = {};
+  const occMap = {};
+  cocCards.forEach((c) => {
+    Object.entries(c.parsed.stats).forEach(([k, v]) => {
+      statSums[k] = (statSums[k] || 0) + Number(v);
+      statCounts[k] = (statCounts[k] || 0) + 1;
+    });
+    if (c.parsed.occupation) {
+      occMap[c.parsed.occupation] = (occMap[c.parsed.occupation] || 0) + 1;
+    }
+  });
+  const avgStats = ["STR", "CON", "SIZ", "DEX", "APP", "INT", "POW", "EDU", "LUCK"]
+    .filter((k) => statCounts[k])
+    .map((k) => [k, Math.round(statSums[k] / statCounts[k])]);
+  const topOccs = Object.entries(occMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+  const body = document.getElementById("stats-modal-body");
+  body.innerHTML = `
+    <div class="kpi-row">
+      <div class="kpi-card"><div class="kpi-val">${s.character ?? 0}</div><div class="kpi-label">角色卡</div></div>
+      <div class="kpi-card"><div class="kpi-val">${s.template ?? 0}</div><div class="kpi-label">空白模板</div></div>
+      <div class="kpi-card"><div class="kpi-val">${s.starred ?? 0}</div><div class="kpi-label">已收藏</div></div>
+      <div class="kpi-card"><div class="kpi-val">${(state.library.systems || []).length}</div><div class="kpi-label">规则分类</div></div>
+    </div>
+
+    <div class="stats-section">
+      <h3>角色卡 · 按规则分布（共 ${charCards.length} 张）</h3>
+      <div class="bar-list">
+        ${sysRows
+          .map(
+            ([name, cnt]) => `<div class="bar-row">
+              <span>${escapeHtml(name)}</span>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.round((cnt / maxSys) * 100)}%;background:${getSysColor(name)}"></div></div>
+              <span style="text-align:right">${cnt} 张</span>
+            </div>`
+          )
+          .join("")}
+      </div>
+    </div>
+
+    ${
+      avgStats.length > 0
+        ? `<div class="stats-section">
+            <h3>COC 调查员平均属性（样本 ${cocCards.length} 张）</h3>
+            <div class="stats-grid">
+              ${avgStats
+                .map(([k, v]) => `<div class="stat-cell"><span class="stat-k">${k}</span><span class="stat-v">${v}</span></div>`)
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }
+
+    ${
+      topOccs.length > 0
+        ? `<div class="stats-section">
+            <h3>COC 常用职业 Top ${topOccs.length}</h3>
+            <div class="skills-row">
+              ${topOccs.map(([o, n]) => `<span class="skill-pill">${escapeHtml(o)} ×${n}</span>`).join("")}
+            </div>
+          </div>`
+        : ""
+    }
+  `;
+  document.getElementById("stats-dialog").showModal();
+}
+
+/* Achievements Dialog */
+function openAchievementsDialog() {
+  const list = state.library.achievements || [];
+  const unlockedCount = list.filter((a) => a.unlocked).length;
+  document.getElementById("ach-summary").textContent = `已解锁 ${unlockedCount} / ${list.length} 项成就（金色为已达成）`;
+  const body = document.getElementById("ach-body");
+  if (list.length === 0) {
+    body.innerHTML = `<div class="mono-sub">成就系统已关闭，可在设置 → 外观与维护中开启。</div>`;
+  } else {
+    body.innerHTML = list
+      .map((a) => {
+        const pct = Math.min(100, Math.round((a.current / Math.max(1, a.target)) * 100));
+        return `<div class="ach-card${a.unlocked ? " unlocked" : ""}">
+          <div class="ach-icon">${escapeHtml(a.icon)}</div>
+          <div class="ach-info">
+            <div class="ach-head">
+              <span class="ach-name">${escapeHtml(a.title)}</span>
+              <span class="ach-cat">${escapeHtml(a.category)}</span>
+            </div>
+            <div class="ach-desc">${escapeHtml(a.desc)}</div>
+            <div class="ach-progress-row">
+              <div class="ach-bar"><div class="ach-bar-fill" style="width:${pct}%"></div></div>
+              <span>${a.unlocked ? "✓ 已达成" : `${a.current}/${a.target}`}</span>
+            </div>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+  document.getElementById("achievements-dialog").showModal();
+}
+
+/* Settings Dialog */
+function switchSettingsTab(tabName) {
+  document.querySelectorAll("[data-set-tab]").forEach((btn) => {
+    const active = btn.dataset.setTab === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll("[data-set-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.setPanel !== tabName;
+  });
+}
+
+function setChipGroupValues(groupName, values) {
+  const set = new Set(values || []);
+  document.querySelectorAll(`.chip-picker[data-chip-group="${groupName}"] .pick-chip`).forEach((btn) => {
+    btn.classList.toggle("active", set.has(btn.dataset.val));
+  });
+}
+
+function getChipGroupValues(groupName) {
+  const out = [];
+  document.querySelectorAll(`.chip-picker[data-chip-group="${groupName}"] .pick-chip.active`).forEach((btn) => {
+    out.push(btn.dataset.val);
+  });
+  return out;
+}
+
+function openSettingsDialog(initialTab = "dirs") {
+  const cfg = state.library.config || {};
+  const prof = cfg.profile || {};
+  document.getElementById("set-avatar-preview").src = prof.avatar || "/icon.png";
+  document.getElementById("set-nickname").value = prof.nickname || "调查员";
+  document.getElementById("set-since").value = prof.since || "";
+  document.getElementById("set-role-tendency").value = prof.roleTendency || "PL为主";
+  document.getElementById("set-rip-attitude").value = prof.ripAttitude || "合理就能接受";
+  document.getElementById("set-bio").value = prof.bio || "";
+  document.getElementById("set-avoid-note").value = prof.avoidNote || "";
+  setChipGroupValues("formats", prof.formats);
+  setChipGroupValues("platforms", prof.platforms);
+  setChipGroupValues("schedule", prof.schedule);
+  setChipGroupValues("focus", prof.focus);
+
+  document.getElementById("set-source-dir").value = cfg.sourceDir || "";
+  document.getElementById("set-rulebook-dir").value = cfg.rulebookDir || "";
+  document.getElementById("set-rulebook-enabled").checked = cfg.rulebookEnabled !== false;
+  document.getElementById("set-log-dir").value = cfg.logDir || "";
+  document.getElementById("set-log-enabled").checked = cfg.logEnabled !== false;
+  document.getElementById("set-art-dir").value = cfg.artDir || "";
+  document.getElementById("set-export-dir").value = cfg.exportDir || "";
+
+  document.getElementById("set-show-backups").checked = Boolean(cfg.showBackups);
+  document.getElementById("set-auto-watch").checked = cfg.autoWatch !== false;
+  document.getElementById("set-open-export").checked = cfg.openExportAfter !== false;
+  document.getElementById("set-default-kind").value = cfg.defaultKind || "character";
+  document.getElementById("set-card-density").value = cfg.cardDensity || "normal";
+  document.getElementById("set-click-outside").checked = cfg.clickOutsideClose !== false;
+  document.getElementById("set-achievements-enabled").checked = cfg.achievementsEnabled !== false;
+
+  applyTheme(getStoredTheme());
+  switchSettingsTab(initialTab);
+  document.getElementById("settings-dialog").showModal();
+}
+
+/* Bind UI Events */
+function bindEvents() {
+  // Sidebar kind nav + drag drop targets
+  document.querySelectorAll(".nav-item[data-kind]").forEach((btn) => {
+    const kind = btn.dataset.kind;
+    btn.addEventListener("click", () => {
+      state.filterKind = kind;
+      saveUiState();
+      renderAll();
+    });
+
+    if (kind === "character" || kind === "template" || kind === "other") {
+      attachDropTarget(btn, async (ids) => {
+        await runBatchUpdate(ids, { kind }, `已将 ${ids.length} 项归为「${KIND_LABELS[kind]}」`);
+      });
+    } else if (kind === "starred") {
+      attachDropTarget(btn, async (ids) => {
+        await runBatchUpdate(ids, { starred: true }, `已收藏 ${ids.length} 项`);
+      });
+    }
+  });
+
+  // Search & filters
+  document.getElementById("search-input").addEventListener("input", (e) => {
+    state.search = e.target.value;
+    renderCards();
+  });
+
+  document.getElementById("ext-filter").addEventListener("change", (e) => {
+    state.filterExt = e.target.value;
+    saveUiState();
+    renderCards();
+  });
+
+  document.getElementById("ripped-filter").addEventListener("change", (e) => {
+    state.filterRipped = e.target.value;
+    saveUiState();
+    renderCards();
+  });
+
+  document.getElementById("sort-select").addEventListener("change", (e) => {
+    state.sort = e.target.value;
+    saveUiState();
+    renderCards();
+  });
+
+  // View toggle
+  document.getElementById("view-grid").addEventListener("click", () => {
+    state.view = "grid";
+    syncViewButtons();
+    saveUiState();
+    renderCards();
+  });
+
+  document.getElementById("view-list").addEventListener("click", () => {
+    state.view = "list";
+    syncViewButtons();
+    saveUiState();
+    renderCards();
+  });
+
+  // Batch mode toggle & bar actions
+  document.getElementById("btn-batch-mode").addEventListener("click", () => {
+    setBatchMode(!state.batchMode);
+  });
+
+  document.getElementById("btn-batch-select-all").addEventListener("click", () => {
+    getFilteredCards().forEach((c) => state.selectedIds.add(c.id));
+    updateBatchBar();
+    renderCards();
+  });
+
+  document.getElementById("btn-batch-clear").addEventListener("click", () => {
+    setBatchMode(false);
+  });
+
+  document.getElementById("batch-system-select").addEventListener("change", async (e) => {
+    const val = e.target.value;
+    e.target.value = "";
+    if (!val || state.selectedIds.size === 0) return;
+    const ids = Array.from(state.selectedIds);
+    await runBatchUpdate(ids, { system: val }, `已将 ${ids.length} 项移至「${val}」`);
+  });
+
+  document.getElementById("batch-kind-select").addEventListener("change", async (e) => {
+    const val = e.target.value;
+    e.target.value = "";
+    if (!val || state.selectedIds.size === 0) return;
+    const ids = Array.from(state.selectedIds);
+    await runBatchUpdate(ids, { kind: val }, `已将 ${ids.length} 项改为「${KIND_LABELS[val]}」`);
+  });
+
+  document.getElementById("btn-batch-rip").addEventListener("click", async () => {
+    const ids = Array.from(state.selectedIds);
+    await runBatchUpdate(ids, { ripped: true }, `已将 ${ids.length} 项标为已撕卡`);
+  });
+
+  document.getElementById("btn-batch-unrip").addEventListener("click", async () => {
+    const ids = Array.from(state.selectedIds);
+    await runBatchUpdate(ids, { ripped: false }, `已取消 ${ids.length} 项的撕卡标记`);
+  });
+
+  document.getElementById("btn-batch-star").addEventListener("click", async () => {
+    const ids = Array.from(state.selectedIds);
+    await runBatchUpdate(ids, { starred: true }, `已收藏 ${ids.length} 项`);
+  });
+
+  document.getElementById("btn-batch-unstar").addEventListener("click", async () => {
+    const ids = Array.from(state.selectedIds);
+    await runBatchUpdate(ids, { starred: false }, `已取消收藏 ${ids.length} 项`);
+  });
+
+  document.getElementById("btn-batch-delete").addEventListener("click", () => {
+    const ids = Array.from(state.selectedIds);
+    askDeleteFiles(ids);
+  });
+
+  document.getElementById("btn-batch-tag").addEventListener("click", () => {
+    if (state.selectedIds.size === 0) return;
+    document.getElementById("batch-tag-input").value = "";
+    document.getElementById("batch-tag-dialog").showModal();
+  });
+
+  document.getElementById("batch-tag-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const raw = document.getElementById("batch-tag-input").value;
+    const tags = raw
+      .split(/[,，、\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (tags.length === 0) return;
+    const ids = Array.from(state.selectedIds);
+    document.getElementById("batch-tag-dialog").close();
+    await runBatchUpdate(ids, { addTags: tags }, `已为 ${ids.length} 项添加标签`);
+  });
+
+  document.getElementById("btn-clear-filters").addEventListener("click", (e) => {
+    if (e.currentTarget.dataset.mode === "add-log") {
+      openNewCardDialog("log");
+      return;
+    }
+    state.filterSystem = null;
+    state.filterTag = null;
+    state.filterExt = "all";
+    state.filterRipped = "all";
+    state.search = "";
+    document.getElementById("search-input").value = "";
+    document.getElementById("ext-filter").value = "all";
+    document.getElementById("ripped-filter").value = "all";
+    saveUiState();
+    renderAll();
+  });
+
+  document.getElementById("btn-refresh").addEventListener("click", () => loadLibrary(true));
+  document.getElementById("btn-achievements").addEventListener("click", openAchievementsDialog);
+  document.getElementById("btn-stats").addEventListener("click", openStatsDialog);
+  document.getElementById("btn-open-dir").addEventListener("click", () => {
+    const k = state.filterKind === "rulebook" ? "rulebookDir" : state.filterKind === "log" ? "logDir" : "sourceDir";
+    api().open_directory(k);
+  });
+  document.getElementById("btn-settings").addEventListener("click", () => openSettingsDialog("dirs"));
+  document.getElementById("btn-sidebar-profile").addEventListener("click", () => openSettingsDialog("profile"));
+  document.getElementById("btn-new-card").addEventListener("click", () => {
+    const tab = state.filterKind === "rulebook" ? "import" : state.filterKind === "log" ? "log" : "template";
+    openNewCardDialog(tab);
+  });
+
+  // Unified Add Dialog tabs & import/text actions
+  document.querySelectorAll("[data-add-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchAddTab(btn.dataset.addTab));
+  });
+
+  document.getElementById("btn-import-files").addEventListener("click", async () => {
+    const res = await api().import_files("cards");
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("new-card-dialog").close();
+      renderAll();
+      showToast(`已导入 ${res.count} 个文件到人物卡目录`);
+    } else if (!res.cancelled) {
+      showToast(res.error || "导入失败", true);
+    }
+  });
+
+  document.getElementById("btn-import-rulebooks").addEventListener("click", async () => {
+    const res = await api().import_files("rulebooks");
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("new-card-dialog").close();
+      renderAll();
+      showToast(`已导入 ${res.count} 本规则书`);
+    } else if (!res.cancelled) {
+      showToast(res.error || "导入失败", true);
+    }
+  });
+
+  document.getElementById("btn-import-logs").addEventListener("click", async () => {
+    const res = await api().import_files("logs");
+    if (res.ok) {
+      state.library = res.library;
+      state.filterKind = "log";
+      saveUiState();
+      document.getElementById("new-card-dialog").close();
+      renderAll();
+      showToast(`已导入 ${res.count} 篇跑团 Log`);
+    } else if (!res.cancelled) {
+      showToast(res.error || "导入失败", true);
+    }
+  });
+
+  document.getElementById("new-log-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = document.getElementById("new-log-title").value.trim();
+    const sys = document.getElementById("new-log-system").value.trim();
+    const content = document.getElementById("new-log-content").value;
+    if (!title || !content.trim()) return;
+    const res = await api().create_log_from_text(title, sys, content);
+    if (res.ok) {
+      state.library = res.library;
+      state.filterKind = "log";
+      saveUiState();
+      document.getElementById("new-card-dialog").close();
+      renderAll();
+      showToast(`已保存 Log「${res.fileName}」`);
+    } else {
+      showToast(res.error || "保存 Log 失败", true);
+    }
+  });
+
+  // Log reader controls
+  document.getElementById("log-search-input").addEventListener("input", renderLogEntries);
+  document.getElementById("log-hide-ooc").addEventListener("change", renderLogEntries);
+  document.getElementById("log-hide-dice").addEventListener("change", renderLogEntries);
+  document.getElementById("btn-log-rename-title").addEventListener("click", async () => {
+    if (!state.logReaderTargetId) return;
+    const card = state.library.cards.find((c) => c.id === state.logReaderTargetId);
+    const curName = (card && card.displayName) || "";
+    const nextName = window.prompt("输入这篇跑团 Log 的显示名称（模组名）：", curName);
+    if (nextName === null) return;
+    const res = await api().update_card(state.logReaderTargetId, { displayName: nextName.trim() });
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("log-reader-title").textContent = `📜 ${nextName.trim() || (card && card.fileName) || ""}`;
+      renderAll();
+      showToast("已更新 Log 标题");
+    }
+  });
+  document.getElementById("btn-log-edit-raw").addEventListener("click", () => {
+    if (state.logReaderTargetId) {
+      document.getElementById("log-reader-dialog").close();
+      openTextEditor(state.logReaderTargetId);
+    }
+  });
+  document.getElementById("btn-log-export-html").addEventListener("click", async () => {
+    if (!state.logReaderTargetId) return;
+    const hideOoc = document.getElementById("log-hide-ooc").checked;
+    const res = await api().export_log_html(state.logReaderTargetId, hideOoc);
+    if (res.ok) {
+      showToast(`已导出染色 HTML：${res.fileName}`);
+    } else {
+      showToast(res.error || "导出失败", true);
+    }
+  });
+
+  document.getElementById("new-text-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("new-text-name").value.trim();
+    const content = document.getElementById("new-text-content").value;
+    if (!name) return;
+    const res = await api().create_text_file(name, content);
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("new-card-dialog").close();
+      renderAll();
+      showToast(`已创建文本「${res.newId}」`);
+    } else {
+      showToast(res.error || "创建失败", true);
+    }
+  });
+
+  // Text editor form + Ctrl+S
+  async function submitTextEditor() {
+    if (!state.textEditTargetId) return;
+    const content = document.getElementById("text-editor-area").value;
+    const res = await api().save_text_file(state.textEditTargetId, content);
+    if (res.ok) {
+      state.library = res.library;
+      renderAll();
+      showToast("文本文件已保存");
+    } else {
+      showToast(res.error || "保存失败", true);
+    }
+  }
+  document.getElementById("text-editor-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await submitTextEditor();
+  });
+  document.getElementById("text-editor-area").addEventListener("keydown", async (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      await submitTextEditor();
+    }
+  });
+
+  // Confirm delete button
+  document.getElementById("btn-confirm-delete").addEventListener("click", async () => {
+    const ids = state.pendingDeleteIds.slice();
+    state.pendingDeleteIds = [];
+    document.getElementById("confirm-delete-dialog").close();
+    if (ids.length === 0) return;
+    const res = await api().delete_files(ids);
+    if (res.ok) {
+      state.library = res.library;
+      ids.forEach((id) => state.selectedIds.delete(id));
+      const detailDlg = document.getElementById("detail-dialog");
+      if (detailDlg.open && ids.includes(state.activeCardId)) {
+        detailDlg.close();
+      }
+      renderAll();
+      showToast(`已将 ${res.count} 个文件移入回收站`);
+    } else {
+      showToast(res.error || "移入回收站失败", true);
+    }
+  });
+
+  // Art gallery search
+  let artSearchTimer = null;
+  document.getElementById("art-search-input").addEventListener("input", (e) => {
+    clearTimeout(artSearchTimer);
+    artSearchTimer = setTimeout(() => loadArtGallery(e.target.value), 180);
+  });
+
+  // Add custom system
+  document.getElementById("btn-add-system").addEventListener("click", () => {
+    document.getElementById("new-sys-input").value = "";
+    document.getElementById("add-system-dialog").showModal();
+  });
+  document.getElementById("add-system-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("new-sys-input").value.trim();
+    if (!name) return;
+    const res = await api().add_custom_system(name);
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("add-system-dialog").close();
+      showToast(`已添加规则分类「${name}」`);
+      renderAll();
+    } else {
+      showToast(res.error || "添加失败", true);
+    }
+  });
+
+  // Detail modal buttons
+  document.getElementById("btn-detail-read-log").addEventListener("click", () => {
+    if (state.activeCardId) {
+      document.getElementById("detail-dialog").close();
+      openLogReader(state.activeCardId);
+    }
+  });
+  document.getElementById("btn-detail-export-html").addEventListener("click", async () => {
+    if (!state.activeCardId) return;
+    const res = await api().export_log_html(state.activeCardId, false);
+    if (res.ok) showToast(`已导出染色 HTML：${res.fileName}`);
+    else showToast(res.error || "导出失败", true);
+  });
+  document.getElementById("btn-detail-open").addEventListener("click", () => {
+    if (state.activeCardId) handleOpenFile(state.activeCardId);
+  });
+  document.getElementById("btn-detail-export").addEventListener("click", () => {
+    if (state.activeCardId) handleExportPng(state.activeCardId);
+  });
+  document.getElementById("edit-ripped").addEventListener("change", (e) => {
+    document.getElementById("detail-cover-box").classList.toggle("ripped", e.target.checked);
+    document.getElementById("detail-ripped-ribbon").hidden = !e.target.checked;
+  });
+  document.getElementById("btn-detail-edit-text").addEventListener("click", () => {
+    if (state.activeCardId) openTextEditor(state.activeCardId);
+  });
+  document.getElementById("btn-detail-reveal").addEventListener("click", async () => {
+    if (!state.activeCardId) return;
+    const res = await api().reveal_file(state.activeCardId);
+    if (!res.ok) showToast(res.error || "定位失败", true);
+  });
+  document.getElementById("btn-detail-duplicate").addEventListener("click", () => {
+    if (state.activeCardId) handleDuplicateFile(state.activeCardId);
+  });
+  document.getElementById("btn-detail-rename").addEventListener("click", () => {
+    if (state.activeCardId) openRenameDialog(state.activeCardId);
+  });
+  document.getElementById("btn-detail-delete").addEventListener("click", () => {
+    if (state.activeCardId) askDeleteFiles([state.activeCardId]);
+  });
+  document.getElementById("btn-emb-cover").addEventListener("click", () => {
+    if (state.activeCardId) openEmbeddedGallery(state.activeCardId);
+  });
+  document.getElementById("btn-art-cover").addEventListener("click", () => {
+    if (state.activeCardId) openArtGallery(state.activeCardId);
+  });
+  document.getElementById("btn-pick-cover").addEventListener("click", async () => {
+    if (!state.activeCardId) return;
+    const res = await api().pick_cover_image(state.activeCardId);
+    if (res.ok) {
+      state.library = res.library;
+      renderAll();
+      openDetailDialog(state.activeCardId);
+      showToast("已更新封面");
+    } else if (!res.cancelled) {
+      showToast(res.error || "更换封面失败", true);
+    }
+  });
+  document.getElementById("btn-clear-cover").addEventListener("click", async () => {
+    if (!state.activeCardId) return;
+    const res = await api().clear_cover_image(state.activeCardId);
+    if (res.ok) {
+      state.library = res.library;
+      renderAll();
+      openDetailDialog(state.activeCardId);
+      showToast("已还原默认封面");
+    }
+  });
+  document.getElementById("btn-reset-meta").addEventListener("click", async () => {
+    if (!state.activeCardId) return;
+    const res = await api().reset_card_meta(state.activeCardId);
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("detail-dialog").close();
+      renderAll();
+      showToast("已恢复自动分类");
+    }
+  });
+
+  document.getElementById("btn-add-history").addEventListener("click", () => {
+    const mod = document.getElementById("hist-module-input").value.trim();
+    const date = document.getElementById("hist-date-input").value.trim();
+    const summary = document.getElementById("hist-summary-input").value.trim();
+    if (!mod) {
+      showToast("请先输入模组名称", true);
+      return;
+    }
+    state.draftHistory.unshift({ module: mod, date, summary });
+    document.getElementById("hist-module-input").value = "";
+    document.getElementById("hist-date-input").value = "";
+    document.getElementById("hist-summary-input").value = "";
+    renderDraftHistory();
+  });
+
+  document.getElementById("detail-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!state.activeCardId) return;
+    const rawTags = document.getElementById("edit-tags").value;
+    const tags = rawTags
+      .split(/[,，、\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const activeCard = state.library.cards.find((c) => c.id === state.activeCardId);
+    const isCardBucket = activeCard && activeCard.source !== "rulebooks" && activeCard.source !== "logs";
+    const isChar = activeCard && activeCard.kind === "character";
+
+    const patch = {
+      displayName: document.getElementById("edit-name").value.trim(),
+      system: document.getElementById("edit-system").value.trim() || null,
+      starred: document.getElementById("edit-starred").checked,
+      tags,
+      note: document.getElementById("edit-note").value.trim(),
+    };
+    if (isCardBucket) {
+      patch.kind = document.getElementById("edit-kind").value;
+    }
+    if (isChar) {
+      patch.ripped = document.getElementById("edit-ripped").checked;
+      patch.history = state.draftHistory;
+    }
+    const res = await api().update_card(state.activeCardId, patch);
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("detail-dialog").close();
+      renderAll();
+      showToast("已保存修改");
+    } else {
+      showToast(res.error || "保存失败", true);
+    }
+  });
+
+  // Rename form
+  document.getElementById("rename-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const targetId = state.renameTargetId;
+    const newStem = document.getElementById("rename-stem-input").value.trim();
+    if (!targetId || !newStem) return;
+    const res = await api().rename_file(targetId, newStem);
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("rename-dialog").close();
+      const detailDlg = document.getElementById("detail-dialog");
+      if (detailDlg.open && state.activeCardId === targetId) {
+        state.activeCardId = res.newId;
+        openDetailDialog(res.newId);
+      }
+      renderAll();
+      showToast(`已重命名为「${res.newId}」`);
+    } else {
+      showToast(res.error || "重命名失败", true);
+    }
+  });
+
+  // Context menu actions
+  document.querySelectorAll("#context-menu [data-ctx]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const act = btn.dataset.ctx;
+      const cid = state.contextTargetId;
+      hideContextMenu();
+      if (!cid) return;
+      if (act === "open") handleOpenFile(cid);
+      else if (act === "read-log") openLogReader(cid);
+      else if (act === "copy-st") copyStCommand(cid);
+      else if (act === "export") handleExportPng(cid);
+      else if (act === "export-html") {
+        const res = await api().export_log_html(cid, false);
+        if (res.ok) showToast(`已导出染色 HTML：${res.fileName}`);
+        else showToast(res.error || "导出失败", true);
+      }
+      else if (act === "edit-text") openTextEditor(cid);
+      else if (act === "reveal") {
+        const res = await api().reveal_file(cid);
+        if (!res.ok) showToast(res.error || "定位失败", true);
+      } else if (act === "detail") openDetailDialog(cid);
+      else if (act === "star") handleToggleStar(cid);
+      else if (act === "rip") handleToggleRip(cid);
+      else if (act === "duplicate") handleDuplicateFile(cid);
+      else if (act === "rename") openRenameDialog(cid);
+      else if (act === "delete") askDeleteFiles(getContextActionIds());
+      else if (act === "cover") {
+        const res = await api().pick_cover_image(cid);
+        if (res.ok) {
+          state.library = res.library;
+          renderAll();
+          showToast("已更新封面");
+        } else if (!res.cancelled) {
+          showToast(res.error || "更换封面失败", true);
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll("#context-menu [data-ctx-kind]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const kind = btn.dataset.ctxKind;
+      const ids = getContextActionIds();
+      hideContextMenu();
+      await runBatchUpdate(ids, { kind }, `已将 ${ids.length} 项归为「${KIND_LABELS[kind]}」`);
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#context-menu")) hideContextMenu();
+  });
+  document.getElementById("content-scroll").addEventListener("scroll", hideContextMenu);
+
+  // New card form
+  document.getElementById("tpl-search").addEventListener("input", (e) => {
+    renderTemplateOptions(e.target.value);
+  });
+  document.getElementById("btn-pin-template").addEventListener("click", async () => {
+    const sel = document.getElementById("tpl-select");
+    const tplId = sel.value;
+    if (!tplId) return;
+    const card = state.library.cards.find((c) => c.id === tplId);
+    if (!card) return;
+    const nextStar = !card.starred;
+    const res = await api().update_card(tplId, { starred: nextStar });
+    if (res.ok) {
+      state.library = res.library;
+      renderAll();
+      renderTemplateOptions(document.getElementById("tpl-search").value);
+      sel.value = tplId;
+      showToast(nextStar ? "已置顶为常用模板" : "已取消模板置顶");
+    }
+  });
+  document.getElementById("tpl-select").addEventListener("change", syncNewCardPrefix);
+  document.getElementById("new-system").addEventListener("input", (e) => {
+    e.target.dataset.touched = "1";
+    updateNewFilenamePreview();
+  });
+  document.getElementById("new-char-name").addEventListener("input", updateNewFilenamePreview);
+
+  document.getElementById("new-card-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const tplId = document.getElementById("tpl-select").value;
+    const sys = document.getElementById("new-system").value.trim();
+    const charName = document.getElementById("new-char-name").value.trim();
+    const openAfter = document.getElementById("new-open-after").checked;
+    if (!tplId || !charName) return;
+
+    const res = await api().create_from_template(tplId, charName, sys, openAfter);
+    if (res.ok) {
+      state.library = res.library;
+      state.filterKind = "character";
+      saveUiState();
+      document.getElementById("new-card-dialog").close();
+      renderAll();
+      showToast(`已创建「${res.newId}」`);
+    } else {
+      showToast(res.error || "创建失败", true);
+    }
+  });
+
+  // Settings tabs, profile, directories & preferences
+  document.querySelectorAll("[data-set-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchSettingsTab(btn.dataset.setTab));
+  });
+
+  // Multi-select chip toggles in profile settings
+  document.querySelectorAll(".chip-picker .pick-chip").forEach((btn) => {
+    btn.addEventListener("click", () => btn.classList.toggle("active"));
+  });
+
+  document.getElementById("profile-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const patch = {
+      nickname: document.getElementById("set-nickname").value.trim(),
+      since: document.getElementById("set-since").value.trim(),
+      roleTendency: document.getElementById("set-role-tendency").value,
+      ripAttitude: document.getElementById("set-rip-attitude").value,
+      bio: document.getElementById("set-bio").value.trim(),
+      avoidNote: document.getElementById("set-avoid-note").value.trim(),
+      formats: getChipGroupValues("formats"),
+      platforms: getChipGroupValues("platforms"),
+      schedule: getChipGroupValues("schedule"),
+      focus: getChipGroupValues("focus"),
+    };
+    const res = await api().update_profile(patch);
+    if (res.ok) {
+      state.library = res.library;
+      renderProfile();
+      showToast("PL 个人简介已保存");
+    }
+  });
+
+  document.getElementById("btn-export-pl-card").addEventListener("click", async () => {
+    showToast("正在生成 PL 名片 PNG…");
+    const res = await api().export_pl_card_png();
+    if (res.ok) {
+      showToast(`已导出 PL 名片：${res.fileName}`);
+    } else {
+      showToast(res.error || "导出失败", true);
+    }
+  });
+
+  document.getElementById("btn-pick-avatar").addEventListener("click", async () => {
+    const res = await api().pick_avatar_image();
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("set-avatar-preview").src = res.profile.avatar || "/icon.png";
+      renderProfile();
+      showToast("头像已更新");
+    } else if (!res.cancelled) {
+      showToast(res.error || "更换头像失败", true);
+    }
+  });
+
+  document.getElementById("btn-clear-avatar").addEventListener("click", async () => {
+    const res = await api().clear_avatar();
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById("set-avatar-preview").src = "/icon.png";
+      renderProfile();
+      showToast("已还原默认头像");
+    }
+  });
+
+  async function pickDirAndSync(configKey, inputId, toastText) {
+    const res = await api().pick_directory(configKey);
+    if (res.ok) {
+      state.library = res.library;
+      document.getElementById(inputId).value = res.dir;
+      renderAll();
+      showToast(toastText);
+    }
+  }
+  document.getElementById("btn-pick-dir").addEventListener("click", () => pickDirAndSync("sourceDir", "set-source-dir", "已切换人物卡目录"));
+  document.getElementById("btn-pick-rb-dir").addEventListener("click", () => pickDirAndSync("rulebookDir", "set-rulebook-dir", "已切换规则书目录"));
+  document.getElementById("btn-pick-log-dir").addEventListener("click", () => pickDirAndSync("logDir", "set-log-dir", "已切换跑团 Log 目录"));
+  document.getElementById("btn-pick-art-dir").addEventListener("click", () => pickDirAndSync("artDir", "set-art-dir", "已切换跑团用图目录"));
+  document.getElementById("btn-pick-export-dir").addEventListener("click", () => pickDirAndSync("exportDir", "set-export-dir", "已切换导出目录"));
+
+  document.querySelectorAll("[data-open-dir]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await api().open_directory(btn.dataset.openDir);
+      if (!res.ok) showToast(res.error || "打开目录失败", true);
+    });
+  });
+
+  document.getElementById("set-rulebook-enabled").addEventListener("change", async (e) => {
+    const res = await api().update_config({ rulebookEnabled: e.target.checked });
+    if (res.ok) {
+      state.library = res.library;
+      if (!e.target.checked && state.filterKind === "rulebook") state.filterKind = "character";
+      renderAll();
+    }
+  });
+  document.getElementById("set-log-enabled").addEventListener("change", async (e) => {
+    const res = await api().update_config({ logEnabled: e.target.checked });
+    if (res.ok) {
+      state.library = res.library;
+      if (!e.target.checked && state.filterKind === "log") state.filterKind = "character";
+      renderAll();
+    }
+  });
+  document.getElementById("set-show-backups").addEventListener("change", async (e) => {
+    const res = await api().update_config({ showBackups: e.target.checked });
+    if (res.ok) {
+      state.library = res.library;
+      renderAll();
+    }
+  });
+  document.getElementById("set-auto-watch").addEventListener("change", async (e) => {
+    const res = await api().update_config({ autoWatch: e.target.checked });
+    if (res.ok) state.library = res.library;
+  });
+  document.getElementById("set-open-export").addEventListener("change", async (e) => {
+    const res = await api().update_config({ openExportAfter: e.target.checked });
+    if (res.ok) state.library = res.library;
+  });
+  document.getElementById("set-default-kind").addEventListener("change", async (e) => {
+    const res = await api().update_config({ defaultKind: e.target.value });
+    if (res.ok) {
+      state.library = res.library;
+      showToast("已更新默认启动视图");
+    }
+  });
+  document.getElementById("set-card-density").addEventListener("change", async (e) => {
+    const res = await api().update_config({ cardDensity: e.target.value });
+    if (res.ok) {
+      state.library = res.library;
+      renderProfile();
+    }
+  });
+  document.getElementById("set-click-outside").addEventListener("change", async (e) => {
+    const res = await api().update_config({ clickOutsideClose: e.target.checked });
+    if (res.ok) {
+      state.library = res.library;
+      applyDialogOutsideClose(e.target.checked);
+    }
+  });
+  document.getElementById("set-achievements-enabled").addEventListener("change", async (e) => {
+    const res = await api().update_config({ achievementsEnabled: e.target.checked });
+    if (res.ok) {
+      state.library = res.library;
+      renderProfile();
+    }
+  });
+  document.getElementById("btn-reset-achievements").addEventListener("click", async () => {
+    const res = await api().reset_achievements();
+    if (res.ok) {
+      state.library = res.library;
+      showToast("已按当前数据重新计算成就");
+    }
+  });
+  document.getElementById("btn-clear-cache").addEventListener("click", async () => {
+    showToast("正在清空缓存并重新解析…");
+    const res = await api().clear_parse_cache();
+    if (res.ok) {
+      state.library = res.library;
+      renderAll();
+      showToast("缓存已重建完成");
+    }
+  });
+  document.querySelectorAll('input[name="theme-mode"]').forEach((radio) => {
+    radio.addEventListener("change", (e) => {
+      applyTheme(e.target.value);
+    });
+  });
+
+  window.addEventListener("storage", (e) => {
+    if (e.key === "color-scheme") {
+      applyTheme(e.newValue || "system");
+    }
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    const anyDialogOpen = Boolean(document.querySelector("dialog[open]"));
+    const tag = (e.target && e.target.tagName) || "";
+    const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      const input = document.getElementById("search-input");
+      input.focus();
+      input.select();
+      return;
+    }
+
+    if (!anyDialogOpen && !inInput && e.key === "/") {
+      e.preventDefault();
+      const input = document.getElementById("search-input");
+      input.focus();
+      input.select();
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      if (!anyDialogOpen) openNewCardDialog();
+      return;
+    }
+
+    if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) {
+      e.preventDefault();
+      loadLibrary(true);
+      return;
+    }
+
+    if (e.key === "Escape") {
+      const ctx = document.getElementById("context-menu");
+      if (ctx && !ctx.hidden) {
+        hideContextMenu();
+        return;
+      }
+      if (!anyDialogOpen && state.batchMode) {
+        setBatchMode(false);
+      }
+    }
+  });
+}
+
+function init() {
+  setupDialogs();
+  applyTheme(getStoredTheme());
+  restoreUiState();
+  bindEvents();
+
+  if (api()) {
+    loadLibrary(false);
+  } else {
+    window.addEventListener("pywebviewready", () => loadLibrary(false));
+  }
+
+  window.addEventListener("focus", checkDirChanges);
+  setInterval(checkDirChanges, 6000);
+}
+
+document.addEventListener("DOMContentLoaded", init);

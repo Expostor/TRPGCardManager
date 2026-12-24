@@ -1,0 +1,132 @@
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "sourceDir": "",
+    "rulebookDir": "",
+    "rulebookEnabled": True,
+    "logDir": "",
+    "logEnabled": True,
+    "artDir": "",
+    "exportDir": "",
+    "showBackups": False,
+    "autoWatch": True,
+    "openExportAfter": True,
+    "clickOutsideClose": True,
+    "defaultKind": "character",
+    "defaultView": "grid",
+    "customSystems": [],
+    "windowWidth": 1360,
+    "windowHeight": 860,
+    "profile": {
+        "nickname": "调查员",
+        "bio": "多规则跑团档案馆",
+        "avatar": None,
+        "since": "",
+        "roleTendency": "PL为主",
+        "formats": ["文字"],
+        "platforms": ["QQ"],
+        "schedule": ["周末", "晚上"],
+        "focus": ["RP", "剧情"],
+        "ripAttitude": "合理就能接受",
+        "avoidNote": "",
+    },
+    "achievementsEnabled": True,
+    "cardDensity": "normal",
+}
+
+
+class Store:
+    def __init__(self, data_dir: Path):
+        self.data_dir = data_dir
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "cache" / "thumbs").mkdir(parents=True, exist_ok=True)
+        (self.data_dir / "custom_covers").mkdir(parents=True, exist_ok=True)
+
+        self.config_path = self.data_dir / "config.json"
+        self.meta_path = self.data_dir / "metadata.json"
+        self.parse_cache_path = self.data_dir / "parse_cache.json"
+        self.achievements_path = self.data_dir / "achievements.json"
+
+        self.config: dict[str, Any] = self._load_json(self.config_path, DEFAULT_CONFIG.copy())
+        for k, v in DEFAULT_CONFIG.items():
+            if k == "profile":
+                prof = dict(DEFAULT_CONFIG["profile"])
+                if isinstance(self.config.get("profile"), dict):
+                    prof.update(self.config["profile"])
+                self.config["profile"] = prof
+            else:
+                self.config.setdefault(k, v)
+
+        self.meta: dict[str, dict[str, Any]] = self._load_json(self.meta_path, {})
+        self.parse_cache: dict[str, dict[str, Any]] = self._load_json(self.parse_cache_path, {})
+        self.achievements: dict[str, str] = self._load_json(self.achievements_path, {})
+
+    def _load_json(self, path: Path, default: Any) -> Any:
+        if not path.exists():
+            return default
+        try:
+            with path.open("r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return default
+
+    def _save_json(self, path: Path, data: Any) -> None:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+
+    def save_config(self) -> None:
+        self._save_json(self.config_path, self.config)
+
+    def save_meta(self) -> None:
+        self._save_json(self.meta_path, self.meta)
+
+    def save_parse_cache(self) -> None:
+        self._save_json(self.parse_cache_path, self.parse_cache)
+
+    def save_achievements(self) -> None:
+        self._save_json(self.achievements_path, self.achievements)
+
+    def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
+        for k, v in patch.items():
+            if k in DEFAULT_CONFIG:
+                self.config[k] = v
+        self.save_config()
+        return self.config
+
+    def get_card_meta(self, key: str) -> dict[str, Any]:
+        return self.meta.get(key, {})
+
+    def update_card_meta(self, key: str, patch: dict[str, Any]) -> dict[str, Any]:
+        cur = self.meta.get(key, {}).copy()
+        for k, v in patch.items():
+            if v is None:
+                cur.pop(k, None)
+            else:
+                cur[k] = v
+        if cur:
+            self.meta[key] = cur
+        else:
+            self.meta.pop(key, None)
+        self.save_meta()
+        return cur
+
+    def rename_key(self, old_key: str, new_key: str) -> None:
+        if old_key == new_key:
+            return
+        meta_changed = False
+        cache_changed = False
+        if old_key in self.meta:
+            self.meta[new_key] = self.meta.pop(old_key)
+            meta_changed = True
+        if old_key in self.parse_cache:
+            self.parse_cache[new_key] = self.parse_cache.pop(old_key)
+            cache_changed = True
+        if meta_changed:
+            self.save_meta()
+        if cache_changed:
+            self.save_parse_cache()

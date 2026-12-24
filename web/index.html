@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content =
+        localStorage.getItem("color-scheme") ?? "light dark";
+    } catch (_) {}
+  </script>
+  <title>跑团人物卡管理器 · TRPG Card Box</title>
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" aria-label="分类导航">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <img src="/icon.png" alt="" />
+        </div>
+        <div class="brand-text">
+          <h1>跑团人物卡</h1>
+          <span class="brand-sub">TRPG Card Box</span>
+        </div>
+      </div>
+
+      <button class="profile-card" id="btn-sidebar-profile" title="点击编辑个人简介与头像">
+        <img class="profile-avatar" id="sidebar-avatar" src="/icon.png" alt="头像" />
+        <div class="profile-info">
+          <div class="profile-name" id="sidebar-nickname">调查员</div>
+          <div class="profile-bio" id="sidebar-bio">多规则跑团档案馆</div>
+        </div>
+      </button>
+
+      <div class="sidebar-scroll">
+        <section class="nav-group">
+          <div class="nav-label">视图</div>
+          <button class="nav-item active" data-kind="character">
+            <span class="nav-name">角色卡</span>
+            <span class="badge" id="count-character">0</span>
+          </button>
+          <button class="nav-item" data-kind="template">
+            <span class="nav-name">空白模板卡</span>
+            <span class="badge" id="count-template">0</span>
+          </button>
+          <button class="nav-item" data-kind="rulebook" id="nav-rulebook">
+            <span class="nav-name">📚 规则书库</span>
+            <span class="badge" id="count-rulebook">0</span>
+          </button>
+          <button class="nav-item" data-kind="log" id="nav-log">
+            <span class="nav-name">📜 跑团 Log</span>
+            <span class="badge" id="count-log">0</span>
+          </button>
+          <button class="nav-item" data-kind="starred">
+            <span class="nav-name">我的收藏</span>
+            <span class="badge" id="count-starred">0</span>
+          </button>
+          <button class="nav-item" data-kind="other">
+            <span class="nav-name">GM表 / 杂项</span>
+            <span class="badge" id="count-other">0</span>
+          </button>
+          <button class="nav-item" data-kind="all">
+            <span class="nav-name">全部文件</span>
+            <span class="badge" id="count-all">0</span>
+          </button>
+        </section>
+
+        <section class="nav-group">
+          <div class="nav-header-row">
+            <span class="nav-label">规则分类</span>
+            <button class="icon-mini-btn" id="btn-add-system" title="新增自定义规则分类" aria-label="新增自定义规则分类">＋</button>
+          </div>
+          <div id="system-list" class="nav-list"></div>
+        </section>
+
+        <section class="nav-group" id="tag-section" hidden>
+          <div class="nav-label">自定义标签</div>
+          <div id="tag-list" class="tag-cloud"></div>
+        </section>
+      </div>
+
+      <div class="sidebar-footer four-col">
+        <button class="footer-btn" id="btn-achievements" title="跑团成就系统">🏆 成就</button>
+        <button class="footer-btn" id="btn-stats" title="档案统计总览">📊 统计</button>
+        <button class="footer-btn" id="btn-open-dir" title="打开当前目录">📂 目录</button>
+        <button class="footer-btn" id="btn-settings" title="设置">⚙️ 设置</button>
+      </div>
+    </aside>
+
+    <!-- Main workspace -->
+    <main class="main-area">
+      <header class="toolbar">
+        <div class="search-wrap">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input
+            type="search"
+            id="search-input"
+            placeholder="搜索角色名、文件名、职业、标签或备注… (Ctrl+F)"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="toolbar-controls">
+          <select id="ripped-filter" aria-label="按撕卡筛选">
+            <option value="all">全部状态</option>
+            <option value="alive">隐藏已撕卡</option>
+            <option value="ripped">💀 仅看已撕卡</option>
+          </select>
+
+          <select id="ext-filter" aria-label="按文件格式筛选">
+            <option value="all">全部格式</option>
+            <option value="xlsx">.xlsx 表格</option>
+            <option value="docx">.docx 文档</option>
+            <option value="xls">.xls 旧表格</option>
+            <option value="doc">.doc 旧文档</option>
+            <option value="pdf">.pdf 文档</option>
+          </select>
+
+          <select id="sort-select" aria-label="排序方式">
+            <option value="mtime-desc">最近修改</option>
+            <option value="name-asc">名称 A-Z</option>
+            <option value="system-asc">按规则分组</option>
+            <option value="star-desc">收藏优先</option>
+          </select>
+
+          <div class="segmented" role="group" aria-label="视图切换">
+            <button class="seg-btn active" id="view-grid" title="卡片视图" aria-pressed="true">⊞</button>
+            <button class="seg-btn" id="view-list" title="列表视图" aria-pressed="false">☰</button>
+          </div>
+
+          <button class="btn ghost" id="btn-batch-mode" aria-pressed="false" title="开启多选以批量修改分类或标签">☑ 批量整理</button>
+          <button class="btn primary" id="btn-new-card">＋ 新增文件</button>
+          <button class="btn ghost" id="btn-refresh" title="重新扫描目录 (F5)">↻ 刷新</button>
+        </div>
+      </header>
+
+      <div class="status-bar">
+        <div class="active-filters" id="active-filters"></div>
+        <div class="result-summary" id="result-summary">正在加载…</div>
+      </div>
+
+      <div class="content-scroll" id="content-scroll">
+        <div class="cards-grid" id="cards-container"></div>
+        <div class="empty-state" id="empty-state" hidden>
+          <div class="empty-icon">🗂️</div>
+          <p id="empty-text">当前筛选条件下没有找到人物卡</p>
+          <button class="btn ghost" id="btn-clear-filters">清空筛选条件</button>
+        </div>
+      </div>
+
+      <!-- Floating Batch Action Bar -->
+      <div class="batch-bar" id="batch-bar" hidden role="region" aria-label="批量操作栏">
+        <div class="batch-left">
+          <strong id="batch-count">已选 0 项</strong>
+          <button class="btn small ghost" id="btn-batch-select-all">全选当前</button>
+          <button class="btn small ghost" id="btn-batch-clear">取消选择</button>
+        </div>
+        <div class="batch-actions">
+          <select id="batch-system-select" aria-label="批量移至规则">
+            <option value="">移至规则…</option>
+          </select>
+          <select id="batch-kind-select" aria-label="批量改类型">
+            <option value="">改类型…</option>
+            <option value="character">角色卡</option>
+            <option value="template">空白模板卡</option>
+            <option value="other">GM表 / 杂项</option>
+          </select>
+          <button class="btn small ghost" id="btn-batch-tag">＋ 加标签</button>
+          <button class="btn small ghost" id="btn-batch-star">★ 收藏</button>
+          <button class="btn small ghost" id="btn-batch-unstar">☆ 取消收藏</button>
+          <button class="btn small ghost" id="btn-batch-rip">💀 标为撕卡</button>
+          <button class="btn small ghost" id="btn-batch-unrip">取消撕卡</button>
+          <button class="btn small danger-text" id="btn-batch-delete">🗑️ 移入回收站</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Card Detail Dialog -->
+  <dialog id="detail-dialog" class="modal detail-modal" closedby="any" aria-labelledby="detail-title">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="detail-title">人物卡详情</h2>
+        <span class="mono-sub" id="detail-filename"></span>
+      </div>
+      <button class="close-btn" data-close-dialog="detail-dialog" aria-label="关闭">✕</button>
+    </div>
+
+    <div class="detail-body">
+      <div class="detail-left">
+        <div class="cover-preview" id="detail-cover-box">
+          <img id="detail-cover-img" alt="人物封面" hidden />
+          <div class="cover-placeholder" id="detail-cover-placeholder">
+            <span class="cover-sys-label" id="detail-cover-sys">COC</span>
+          </div>
+          <div class="ripped-ribbon" id="detail-ripped-ribbon" hidden>已 撕 卡 · R.I.P</div>
+        </div>
+        <div class="cover-actions two-by-two">
+          <button class="btn small ghost" id="btn-emb-cover" title="从这张人物卡文件内部嵌的图片里挑一张">卡内选图</button>
+          <button class="btn small ghost" id="btn-art-cover" title="从跑团用图文件夹选图">图库选图</button>
+          <button class="btn small ghost" id="btn-pick-cover" title="从电脑任意位置选图">本地选图</button>
+          <button class="btn small ghost" id="btn-clear-cover" title="还原自动提取的默认封面">还原默认</button>
+        </div>
+        <div class="file-actions">
+          <button class="btn primary full" id="btn-detail-read-log" hidden>🎨 染色阅读 Log</button>
+          <button class="btn ghost full" id="btn-detail-export-html" hidden>🌐 导出染色 HTML</button>
+          <button class="btn primary full" id="btn-detail-open">打开原文件</button>
+          <button class="btn ghost full" id="btn-detail-export">🖼️ 导出分享卡 PNG</button>
+          <button class="btn ghost full" id="btn-detail-edit-text" hidden>在线编辑文本</button>
+          <button class="btn ghost full" id="btn-detail-reveal">在文件夹中显示</button>
+          <button class="btn ghost full" id="btn-detail-duplicate">复制副本</button>
+          <button class="btn ghost full" id="btn-detail-rename">重命名原文件</button>
+          <button class="btn danger-text full" id="btn-detail-delete">移入回收站</button>
+        </div>
+        <div class="file-meta-info" id="detail-file-meta"></div>
+      </div>
+
+      <div class="detail-right">
+        <div class="parsed-box" id="detail-parsed-box" hidden></div>
+
+        <form id="detail-form" class="edit-form">
+          <div class="form-row two-col">
+            <label>
+              <span>显示名称</span>
+              <input type="text" id="edit-name" placeholder="默认使用文件名解析" />
+            </label>
+            <label id="field-edit-kind">
+              <span>卡片类型</span>
+              <select id="edit-kind">
+                <option value="character">角色卡</option>
+                <option value="template">空白模板卡</option>
+                <option value="other">GM表 / 杂项</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-row two-col">
+            <label>
+              <span>所属规则</span>
+              <input type="text" id="edit-system" list="systems-datalist" placeholder="如 COC、红心杯、无限…" />
+              <datalist id="systems-datalist"></datalist>
+            </label>
+            <label class="checkbox-field" id="field-edit-ripped">
+              <span>撕卡标注</span>
+              <div class="toggle-line">
+                <input type="checkbox" id="edit-ripped" />
+                <span>💀 标记为已撕卡（封面斜贴印章）</span>
+              </div>
+            </label>
+          </div>
+
+          <div class="form-row two-col">
+            <label>
+              <span>自定义标签（用逗号分隔）</span>
+              <input type="text" id="edit-tags" placeholder="例如：1920s, 常用, 美强惨" />
+            </label>
+            <label class="checkbox-field">
+              <span>收藏置顶</span>
+              <div class="toggle-line">
+                <input type="checkbox" id="edit-starred" />
+                <span id="label-edit-starred">标为常用 / 收藏</span>
+              </div>
+            </label>
+          </div>
+
+          <div class="form-row" id="field-edit-history">
+            <span class="field-label">跑团履历（模组记录）</span>
+            <div class="history-list" id="edit-history-list"></div>
+            <div class="history-add-row">
+              <input type="text" id="hist-module-input" placeholder="模组名称" />
+              <input type="text" id="hist-date-input" placeholder="日期 (如 2026-12)" style="max-width:118px" />
+              <input type="text" id="hist-summary-input" placeholder="结局/简评 (可选)" />
+              <button type="button" class="btn small ghost" id="btn-add-history">＋ 添加</button>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label>
+              <span>个人备注</span>
+              <textarea id="edit-note" rows="3" placeholder="记录关系网、设定补充或备忘…"></textarea>
+            </label>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn danger-text" id="btn-reset-meta">恢复自动分类</button>
+            <div class="spacer"></div>
+            <button type="button" class="btn ghost" data-close-dialog="detail-dialog">取消</button>
+            <button type="submit" class="btn primary">保存修改</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Unified Add / Create File Dialog -->
+  <dialog id="new-card-dialog" class="modal small-modal" closedby="any" aria-labelledby="new-card-title">
+    <div class="modal-header">
+      <h2 id="new-card-title">新增文件到人物卡库</h2>
+      <button class="close-btn" data-close-dialog="new-card-dialog" aria-label="关闭">✕</button>
+    </div>
+
+    <div class="modal-tabs" role="tablist" aria-label="新增方式">
+      <button type="button" class="tab-btn active" data-add-tab="template" role="tab" aria-selected="true">从空白卡新建</button>
+      <button type="button" class="tab-btn" data-add-tab="import" role="tab" aria-selected="false">导入文件</button>
+      <button type="button" class="tab-btn" data-add-tab="log" role="tab" aria-selected="false">📜 粘贴 Log</button>
+      <button type="button" class="tab-btn" data-add-tab="text" role="tab" aria-selected="false">新建文本</button>
+    </div>
+
+    <!-- Tab 1: From template -->
+    <form id="new-card-form" class="edit-form modal-pad" data-add-panel="template">
+      <div class="form-row">
+        <label>
+          <span>筛选空白模板</span>
+          <input type="search" id="tpl-search" placeholder="输入关键词过滤模板，如 CY23、粉蓝、红心杯…" />
+        </label>
+      </div>
+      <div class="form-row">
+        <div class="tpl-header-row">
+          <span class="field-label">选择空白模板卡（★ 收藏的模板自动置顶）</span>
+          <button type="button" class="btn small ghost" id="btn-pin-template">★ 置顶/取消置顶所选</button>
+        </div>
+        <select id="tpl-select" size="6" required></select>
+      </div>
+      <div class="form-row two-col">
+        <label>
+          <span>规则前缀</span>
+          <input type="text" id="new-system" placeholder="如 COC、红心杯" />
+        </label>
+        <label>
+          <span>角色名称</span>
+          <input type="text" id="new-char-name" placeholder="输入新角色名" required />
+        </label>
+      </div>
+      <div class="filename-preview">
+        将生成文件：<code id="new-filename-preview">-</code>
+      </div>
+      <label class="toggle-line">
+        <input type="checkbox" id="new-open-after" checked />
+        <span>创建后立即用默认软件打开</span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="new-card-dialog">取消</button>
+        <button type="submit" class="btn primary">创建人物卡</button>
+      </div>
+    </form>
+
+    <!-- Tab 2: Import external files -->
+    <div class="edit-form modal-pad" data-add-panel="import" hidden>
+      <div class="import-drop-card">
+        <div class="import-icon">📥</div>
+        <p style="margin:0 0 6px;font-weight:600">复制外部文件到你的文件夹</p>
+        <p class="mono-sub" style="margin:0 0 14px">支持 .xlsx / .docx / .pdf / .txt / .md 与图片，重名会自动加序号保护原文件</p>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+          <button type="button" class="btn primary" id="btn-import-files">导入人物卡…</button>
+          <button type="button" class="btn ghost" id="btn-import-rulebooks">导入规则书…</button>
+          <button type="button" class="btn ghost" id="btn-import-logs">📜 导入跑团 Log…</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="new-card-dialog">关闭</button>
+      </div>
+    </div>
+
+    <!-- Tab 3: Paste TRPG Log -->
+    <form id="new-log-form" class="edit-form modal-pad" data-add-panel="log" hidden>
+      <div class="form-row two-col">
+        <label>
+          <span>模组名 / Log 标题</span>
+          <input type="text" id="new-log-title" placeholder="例如：沼泽人 第一幕" required />
+        </label>
+        <label>
+          <span>所属规则（可选）</span>
+          <input type="text" id="new-log-system" list="systems-datalist" placeholder="如 COC、红心杯" />
+        </label>
+      </div>
+      <div class="form-row">
+        <label>
+          <span>粘贴原始跑团记录（支持 QQ / 海豹 / Dice! / paotuan 导出格式）</span>
+          <textarea id="new-log-content" class="code-textarea" rows="10" placeholder="直接 Ctrl+V 粘贴聊天记录，保存后可随时用内置染色阅读器看团或导出 HTML…" required></textarea>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="new-card-dialog">取消</button>
+        <button type="submit" class="btn primary">保存为跑团 Log</button>
+      </div>
+    </form>
+
+    <!-- Tab 3: Create text file -->
+    <form id="new-text-form" class="edit-form modal-pad" data-add-panel="text" hidden>
+      <div class="form-row">
+        <label>
+          <span>文件名（默认自动补全 .txt，也可填 .md）</span>
+          <input type="text" id="new-text-name" placeholder="例如：骰娘指令备忘.txt 或 跑团履历.md" required />
+        </label>
+      </div>
+      <div class="form-row">
+        <label>
+          <span>初始内容（可选）</span>
+          <textarea id="new-text-content" class="code-textarea" rows="8" placeholder="可留空，创建后随时在软件内在线编辑…"></textarea>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="new-card-dialog">取消</button>
+        <button type="submit" class="btn primary">创建并保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings Dialog (Tabbed: Profile / Directories / Appearance & Data) -->
+  <dialog id="settings-dialog" class="modal settings-modal" closedby="any" aria-labelledby="settings-title">
+    <div class="modal-header">
+      <h2 id="settings-title">⚙️ 设置与个人档案</h2>
+      <button class="close-btn" data-close-dialog="settings-dialog" aria-label="关闭">✕</button>
+    </div>
+
+    <div class="modal-tabs" role="tablist" aria-label="设置分区">
+      <button type="button" class="tab-btn active" data-set-tab="profile" role="tab" aria-selected="true">👤 个人简介</button>
+      <button type="button" class="tab-btn" data-set-tab="dirs" role="tab" aria-selected="false">📁 目录与扫描</button>
+      <button type="button" class="tab-btn" data-set-tab="pref" role="tab" aria-selected="false">🎨 外观与维护</button>
+    </div>
+
+    <!-- Settings Tab 1: Profile (PL-Life inspired) -->
+    <form id="profile-form" class="edit-form modal-pad settings-scroll" data-set-panel="profile">
+      <div class="profile-edit-head">
+        <img class="profile-avatar-lg" id="set-avatar-preview" src="/icon.png" alt="个人头像" />
+        <div class="profile-avatar-actions">
+          <div style="font-weight:600;margin-bottom:6px">PL 档案头像</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn small primary" id="btn-pick-avatar">更换头像</button>
+            <button type="button" class="btn small ghost" id="btn-clear-avatar">还原默认</button>
+            <button type="button" class="btn small ghost" id="btn-export-pl-card">🖼️ 导出 PL 名片 PNG</button>
+          </div>
+          <span class="mono-sub" style="margin-top:6px">灵感参考 PL-Life · 纯本地保存，可一键导出名片发群</span>
+        </div>
+      </div>
+
+      <div class="form-row two-col">
+        <label>
+          <span>玩家昵称 / 跑团代号</span>
+          <input type="text" id="set-nickname" maxlength="24" placeholder="例如：调查员" />
+        </label>
+        <label>
+          <span>入坑 / 开始跑团时间</span>
+          <input type="text" id="set-since" maxlength="20" placeholder="例如：2023-10" />
+        </label>
+      </div>
+
+      <div class="form-row two-col">
+        <label>
+          <span>KP / PL 定位</span>
+          <select id="set-role-tendency">
+            <option value="纯 PL">纯 PL</option>
+            <option value="PL为主">PL 为主</option>
+            <option value="KP / PL 均衡">KP / PL 均衡</option>
+            <option value="KP为主">KP 为主</option>
+            <option value="纯 KP">纯 KP</option>
+          </select>
+        </label>
+        <label>
+          <span>撕卡态度</span>
+          <select id="set-rip-attitude">
+            <option value="佛系看淡">佛系看淡</option>
+            <option value="合理就能接受">合理就能接受</option>
+            <option value="看剧情氛围">看剧情氛围</option>
+            <option value="尽量保卡">尽量保卡</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label>
+          <span>一句话介绍 / 个性签名</span>
+          <input type="text" id="set-bio" maxlength="48" placeholder="例如：杂食跑团人 · 偏爱剧情与探索" />
+        </label>
+      </div>
+
+      <div class="form-row">
+        <span class="field-label">跑团形式（多选）</span>
+        <div class="chip-picker" data-chip-group="formats">
+          <button type="button" class="pick-chip" data-val="文字">文字</button>
+          <button type="button" class="pick-chip" data-val="语音">语音</button>
+          <button type="button" class="pick-chip" data-val="面团">面团</button>
+          <button type="button" class="pick-chip" data-val="混合">混合</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <span class="field-label">常用平台（多选）</span>
+        <div class="chip-picker" data-chip-group="platforms">
+          <button type="button" class="pick-chip" data-val="QQ">QQ</button>
+          <button type="button" class="pick-chip" data-val="KOOK">KOOK</button>
+          <button type="button" class="pick-chip" data-val="Discord">Discord</button>
+          <button type="button" class="pick-chip" data-val="FVTT">FVTT</button>
+          <button type="button" class="pick-chip" data-val="微信">微信</button>
+          <button type="button" class="pick-chip" data-val="Roll20">Roll20</button>
+          <button type="button" class="pick-chip" data-val="线下">线下</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <span class="field-label">常玩时段（多选）</span>
+        <div class="chip-picker" data-chip-group="schedule">
+          <button type="button" class="pick-chip" data-val="工作日">工作日</button>
+          <button type="button" class="pick-chip" data-val="周末">周末</button>
+          <button type="button" class="pick-chip" data-val="下午">下午</button>
+          <button type="button" class="pick-chip" data-val="晚上">晚上</button>
+          <button type="button" class="pick-chip" data-val="凌晨">凌晨</button>
+          <button type="button" class="pick-chip" data-val="随时可约">随时可约</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <span class="field-label">跑团侧重与口味（多选）</span>
+        <div class="chip-picker" data-chip-group="focus">
+          <button type="button" class="pick-chip" data-val="RP">RP</button>
+          <button type="button" class="pick-chip" data-val="剧情">剧情</button>
+          <button type="button" class="pick-chip" data-val="推理">推理</button>
+          <button type="button" class="pick-chip" data-val="探索">探索</button>
+          <button type="button" class="pick-chip" data-val="OC">OC</button>
+          <button type="button" class="pick-chip" data-val="数值战斗">数值战斗</button>
+          <button type="button" class="pick-chip" data-val="茶番">茶番</button>
+          <button type="button" class="pick-chip" data-val="秘密团">秘密团</button>
+          <button type="button" class="pick-chip" data-val="PVP">PVP</button>
+          <button type="button" class="pick-chip" data-val="沙盒">沙盒</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label>
+          <span>协作偏好 / 雷点补充</span>
+          <textarea id="set-avoid-note" rows="2" placeholder="例如：不吃强行 PVP、偏好提前约好时间…"></textarea>
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="settings-dialog">关闭</button>
+        <button type="submit" class="btn primary">保存个人简介</button>
+      </div>
+    </form>
+
+    <!-- Settings Tab 2: Directories & Scanning -->
+    <div class="edit-form modal-pad settings-scroll" data-set-panel="dirs" hidden>
+      <div class="form-row">
+        <span class="field-label">人物卡文件夹</span>
+        <div class="path-row">
+          <input type="text" id="set-source-dir" readonly />
+          <button type="button" class="btn small ghost" id="btn-pick-dir">更改</button>
+          <button type="button" class="btn small ghost" data-open-dir="sourceDir">打开</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="tpl-header-row">
+          <span class="field-label">规则书文件夹（支持递归扫描子目录）</span>
+          <label class="toggle-line" style="padding:0">
+            <input type="checkbox" id="set-rulebook-enabled" />
+            <span style="font-size:12px">启用规则书库</span>
+          </label>
+        </div>
+        <div class="path-row">
+          <input type="text" id="set-rulebook-dir" readonly />
+          <button type="button" class="btn small ghost" id="btn-pick-rb-dir">更改</button>
+          <button type="button" class="btn small ghost" data-open-dir="rulebookDir">打开</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="tpl-header-row">
+          <span class="field-label">跑团 Log 文件夹（支持 .txt / .docx / .html / .md）</span>
+          <label class="toggle-line" style="padding:0">
+            <input type="checkbox" id="set-log-enabled" />
+            <span style="font-size:12px">启用跑团 Log 库</span>
+          </label>
+        </div>
+        <div class="path-row">
+          <input type="text" id="set-log-dir" readonly />
+          <button type="button" class="btn small ghost" id="btn-pick-log-dir">更改</button>
+          <button type="button" class="btn small ghost" data-open-dir="logDir">打开</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <span class="field-label">「跑团用图」图库文件夹</span>
+        <div class="path-row">
+          <input type="text" id="set-art-dir" readonly />
+          <button type="button" class="btn small ghost" id="btn-pick-art-dir">更改</button>
+          <button type="button" class="btn small ghost" data-open-dir="artDir">打开</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <span class="field-label">分享卡 PNG 导出文件夹（留空默认程序目录 output/）</span>
+        <div class="path-row">
+          <input type="text" id="set-export-dir" readonly placeholder="默认：程序目录/output" />
+          <button type="button" class="btn small ghost" id="btn-pick-export-dir">更改</button>
+          <button type="button" class="btn small ghost" data-open-dir="export">打开</button>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label class="toggle-line">
+          <input type="checkbox" id="set-show-backups" />
+          <span>显示 <code>.bak</code> 备份与测试文件</span>
+        </label>
+        <label class="toggle-line">
+          <input type="checkbox" id="set-auto-watch" />
+          <span>自动检测文件夹变动并静默刷新</span>
+        </label>
+        <label class="toggle-line">
+          <input type="checkbox" id="set-open-export" />
+          <span>导出分享卡 PNG 后自动打开所在文件夹</span>
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn primary" data-close-dialog="settings-dialog">完成</button>
+      </div>
+    </div>
+
+    <!-- Settings Tab 3: Appearance & Maintenance -->
+    <div class="edit-form modal-pad settings-scroll" data-set-panel="pref" hidden>
+      <div class="form-row">
+        <span class="field-label">界面主题</span>
+        <div class="theme-options" role="radiogroup" aria-label="界面主题">
+          <label class="radio-pill">
+            <input type="radio" name="theme-mode" value="system" />
+            <span>跟随系统</span>
+          </label>
+          <label class="radio-pill">
+            <input type="radio" name="theme-mode" value="light" />
+            <span>浅色</span>
+          </label>
+          <label class="radio-pill">
+            <input type="radio" name="theme-mode" value="dark" />
+            <span>深色</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-row two-col">
+        <label>
+          <span>默认启动视图</span>
+          <select id="set-default-kind">
+            <option value="character">角色卡</option>
+            <option value="template">空白模板卡</option>
+            <option value="rulebook">📚 规则书库</option>
+            <option value="log">📜 跑团 Log</option>
+            <option value="starred">我的收藏</option>
+            <option value="all">全部人物卡文件</option>
+          </select>
+        </label>
+        <label>
+          <span>卡片网格密度</span>
+          <select id="set-card-density">
+            <option value="compact">紧凑（每行更多）</option>
+            <option value="normal">标准（推荐）</option>
+            <option value="comfortable">宽松（大图封面）</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label class="toggle-line">
+          <input type="checkbox" id="set-click-outside" />
+          <span>点击弹窗外部区域时自动关闭弹窗</span>
+        </label>
+        <label class="toggle-line">
+          <input type="checkbox" id="set-achievements-enabled" />
+          <span>启用「🏆 跑团成就系统」与新解锁提示</span>
+        </label>
+      </div>
+
+      <div class="form-row">
+        <span class="field-label">数据与缓存维护</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn small ghost" data-open-dir="data">📂 打开数据目录 (data/)</button>
+          <button type="button" class="btn small ghost" id="btn-clear-cache">🧹 清空缓存并重扫</button>
+          <button type="button" class="btn small ghost" id="btn-reset-achievements">🏆 重新计算成就</button>
+        </div>
+      </div>
+
+      <div class="settings-note">
+        <strong>常用快捷键</strong>：<code>Ctrl+F</code> 搜索 · <code>Ctrl+N</code> 新增文件 · <code>F5</code> 刷新 · <code>Ctrl/Shift+点击</code> 多选 · <strong>拖拽卡片</strong>到左侧分类可直接归类。
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn primary" data-close-dialog="settings-dialog">完成</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Add Custom System Dialog -->
+  <dialog id="add-system-dialog" class="modal tiny-modal" closedby="any" aria-labelledby="add-sys-title">
+    <div class="modal-header">
+      <h2 id="add-sys-title">新增规则分类</h2>
+      <button class="close-btn" data-close-dialog="add-system-dialog" aria-label="关闭">✕</button>
+    </div>
+    <form id="add-system-form" class="edit-form modal-pad">
+      <div class="form-row">
+        <label>
+          <span>规则名称</span>
+          <input type="text" id="new-sys-input" placeholder="例如：DND5E、赛博朋克、无限流" required />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="add-system-dialog">取消</button>
+        <button type="submit" class="btn primary">添加</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Rename Original File Dialog -->
+  <dialog id="rename-dialog" class="modal tiny-modal" closedby="any" aria-labelledby="rename-title">
+    <div class="modal-header">
+      <h2 id="rename-title">重命名原文件</h2>
+      <button class="close-btn" data-close-dialog="rename-dialog" aria-label="关闭">✕</button>
+    </div>
+    <form id="rename-form" class="edit-form modal-pad">
+      <div class="form-row">
+        <label>
+          <span>新文件名（不含扩展名）</span>
+          <div class="rename-input-wrap">
+            <input type="text" id="rename-stem-input" required />
+            <span class="rename-ext-badge" id="rename-ext-badge">.xlsx</span>
+          </div>
+        </label>
+      </div>
+      <div class="settings-note">
+        会直接重命名磁盘上的文件，并自动保留你的标签、备注、星标和自定义封面。若文件正在 WPS / Excel 中打开请先关闭。
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="rename-dialog">取消</button>
+        <button type="submit" class="btn primary">确认重命名</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Batch Add Tags Dialog -->
+  <dialog id="batch-tag-dialog" class="modal tiny-modal" closedby="any" aria-labelledby="batch-tag-title">
+    <div class="modal-header">
+      <h2 id="batch-tag-title">批量添加标签</h2>
+      <button class="close-btn" data-close-dialog="batch-tag-dialog" aria-label="关闭">✕</button>
+    </div>
+    <form id="batch-tag-form" class="edit-form modal-pad">
+      <div class="form-row">
+        <label>
+          <span>要追加的标签（用逗号分隔，不会覆盖原有标签）</span>
+          <input type="text" id="batch-tag-input" placeholder="例如：已结团, 1920s, 常用" required />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="batch-tag-dialog">取消</button>
+        <button type="submit" class="btn primary">添加标签</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Context Menu -->
+  <div class="context-menu" id="context-menu" hidden role="menu">
+    <button class="ctx-item" data-ctx="open" role="menuitem">📂 打开原文件</button>
+    <button class="ctx-item" data-ctx="read-log" role="menuitem" id="ctx-read-log-btn" hidden>🎨 染色阅读 Log</button>
+    <button class="ctx-item" data-ctx="copy-st" role="menuitem" id="ctx-copy-st-btn" hidden>📋 复制 .st 骰娘指令</button>
+    <button class="ctx-item" data-ctx="edit-text" role="menuitem" id="ctx-edit-text-btn" hidden>📝 在线编辑文本</button>
+    <button class="ctx-item" data-ctx="reveal" role="menuitem">🔍 在文件夹中显示</button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-ctx="detail" role="menuitem">⚙️ 编辑详情 / 备注</button>
+    <button class="ctx-item" data-ctx="export" role="menuitem" id="ctx-export-btn">🖼️ 导出分享卡 PNG</button>
+    <button class="ctx-item" data-ctx="export-html" role="menuitem" id="ctx-export-html-btn" hidden>🌐 导出染色 HTML</button>
+    <button class="ctx-item" data-ctx="star" role="menuitem" id="ctx-star-btn">★ 收藏</button>
+    <button class="ctx-item" data-ctx="rip" role="menuitem" id="ctx-rip-btn">💀 标记已撕卡</button>
+    <button class="ctx-item" data-ctx="cover" role="menuitem">🖼️ 更换封面</button>
+    <button class="ctx-item" data-ctx="duplicate" role="menuitem">📋 复制副本</button>
+    <button class="ctx-item" data-ctx="rename" role="menuitem">✏️ 重命名原文件</button>
+    <div class="ctx-sep"></div>
+    <div class="ctx-sub-wrap">
+      <div class="ctx-item ctx-has-sub" role="menuitem">🏷️ 移至规则分类 <span>▸</span></div>
+      <div class="ctx-submenu" id="ctx-system-submenu"></div>
+    </div>
+    <div class="ctx-sub-wrap" id="ctx-kind-wrap">
+      <div class="ctx-item ctx-has-sub" role="menuitem">📁 更改卡片类型 <span>▸</span></div>
+      <div class="ctx-submenu">
+        <button class="ctx-item" data-ctx-kind="character">角色卡</button>
+        <button class="ctx-item" data-ctx-kind="template">空白模板卡</button>
+        <button class="ctx-item" data-ctx-kind="other">GM表 / 杂项</button>
+      </div>
+    </div>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item ctx-danger" data-ctx="delete" role="menuitem">🗑️ 移入回收站</button>
+  </div>
+
+  <!-- Text File Editor Dialog -->
+  <dialog id="text-editor-dialog" class="modal" closedby="any" aria-labelledby="text-editor-title">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="text-editor-title">编辑文本文件</h2>
+        <span class="mono-sub" id="text-editor-filename"></span>
+      </div>
+      <button class="close-btn" data-close-dialog="text-editor-dialog" aria-label="关闭">✕</button>
+    </div>
+    <form id="text-editor-form" class="edit-form modal-pad">
+      <textarea id="text-editor-area" class="code-textarea" rows="18" placeholder="在这里编辑文本内容… (Ctrl+S 保存)"></textarea>
+      <div class="modal-footer">
+        <span class="mono-sub" style="margin-right:auto">支持 Ctrl+S 快捷保存 · UTF-8 编码</span>
+        <button type="button" class="btn ghost" data-close-dialog="text-editor-dialog">关闭</button>
+        <button type="submit" class="btn primary">保存文件</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Art Gallery Picker Dialog -->
+  <dialog id="art-gallery-dialog" class="modal" closedby="any" aria-labelledby="art-gallery-title">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="art-gallery-title">从「跑团用图」选择封面</h2>
+        <span class="mono-sub" id="art-gallery-sub">点击任意图片即可设为封面</span>
+      </div>
+      <button class="close-btn" data-close-dialog="art-gallery-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-pad">
+      <div class="form-row" style="margin-bottom:12px">
+        <input type="search" id="art-search-input" placeholder="搜索图片文件名或子目录，如 宝可梦、Lucario…" />
+      </div>
+      <div class="art-grid" id="art-grid"></div>
+    </div>
+  </dialog>
+
+  <!-- Stats Overview Dialog -->
+  <dialog id="stats-dialog" class="modal" closedby="any" aria-labelledby="stats-title">
+    <div class="modal-header">
+      <h2 id="stats-title">📊 跑团档案统计总览</h2>
+      <button class="close-btn" data-close-dialog="stats-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="stats-modal-body" id="stats-modal-body"></div>
+  </dialog>
+
+  <!-- Achievements Dialog -->
+  <dialog id="achievements-dialog" class="modal" closedby="any" aria-labelledby="ach-title">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="ach-title">🏆 跑团成就殿堂</h2>
+        <span class="mono-sub" id="ach-summary">正在统计…</span>
+      </div>
+      <button class="close-btn" data-close-dialog="achievements-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="ach-body" id="ach-body"></div>
+  </dialog>
+
+  <!-- Colored Log Reader Dialog -->
+  <dialog id="log-reader-dialog" class="modal log-reader-modal" closedby="any" aria-labelledby="log-reader-title">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="log-reader-title">📜 跑团 Log 染色阅读器</h2>
+        <span class="mono-sub" id="log-reader-meta">正在解析…</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button type="button" class="btn small ghost" id="btn-log-rename-title">🏷️ 改标题</button>
+        <button type="button" class="btn small ghost" id="btn-log-export-html">🌐 导出染色 HTML</button>
+        <button type="button" class="btn small ghost" id="btn-log-edit-raw" hidden>✏️ 编辑原文</button>
+        <button class="close-btn" data-close-dialog="log-reader-dialog" aria-label="关闭">✕</button>
+      </div>
+    </div>
+    <div class="log-toolbar">
+      <input type="search" id="log-search-input" placeholder="搜索台词或角色名…" />
+      <label class="toggle-line" style="padding:0;white-space:nowrap">
+        <input type="checkbox" id="log-hide-ooc" />
+        <span style="font-size:12.5px">隐藏场外 ( )</span>
+      </label>
+      <label class="toggle-line" style="padding:0;white-space:nowrap">
+        <input type="checkbox" id="log-hide-dice" />
+        <span style="font-size:12.5px">隐藏骰点</span>
+      </label>
+    </div>
+    <div class="log-speakers-bar" id="log-speakers-bar"></div>
+    <div class="log-entries-scroll" id="log-entries-scroll"></div>
+  </dialog>
+
+  <!-- Confirm Move to Recycle Bin Dialog -->
+  <dialog id="confirm-delete-dialog" class="modal tiny-modal" closedby="any" aria-labelledby="confirm-del-title">
+    <div class="modal-header">
+      <h2 id="confirm-del-title">确认移入回收站</h2>
+      <button class="close-btn" data-close-dialog="confirm-delete-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="edit-form modal-pad">
+      <p id="confirm-del-msg" style="margin:0"></p>
+      <div class="settings-note">
+        文件将安全移入 <strong>Windows 回收站</strong>（不会永久粉碎），如误删可随时在回收站还原。
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close-dialog="confirm-delete-dialog">取消</button>
+        <button type="button" class="btn danger-solid" id="btn-confirm-delete">确认移入回收站</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
