@@ -27,6 +27,7 @@ from core.exporter import export_character_card_png, export_pl_profile_png
 from core.lan import classify_upload_file, generate_qr_svg, get_lan_ips
 from core.log_reader import export_colored_log_html, parse_log_entries, read_log_raw_text
 from core.parser import safe_zip_read
+from core.plugins import PluginManager
 from core.scanner import scan_library
 from core.store import Store
 from core.updater import APP_VERSION, RELEASES_PAGE_URL, check_for_updates
@@ -40,6 +41,7 @@ else:
 
 WEB_DIR = RESOURCE_DIR / "web"
 DATA_DIR = APP_DIR / "data"
+PLUGINS_DIR = APP_DIR / "plugins"
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 TEXT_EXTS = {".txt", ".md", ".log", ".json"}
@@ -159,8 +161,9 @@ def _build_library_payload(store: Store, sanitize_paths: bool = False) -> dict[s
 
 
 class LanServerManager:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, plugin_mgr: PluginManager | None = None):
         self.store = store
+        self.plugin_mgr = plugin_mgr
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self.port: int = int(store.config.get("lanPort", 18765) or 18765)
@@ -200,7 +203,7 @@ class LanServerManager:
                 return {"ok": True, "status": self.get_status()}
             if self.server is not None:
                 self._stop_locked()
-            handler_cls = make_http_handler(self.store, is_lan=True, lan_mgr=self)
+            handler_cls = make_http_handler(self.store, is_lan=True, lan_mgr=self, plugin_mgr=self.plugin_mgr)
             try:
                 srv = ThreadingHTTPServer(("0.0.0.0", target_port), handler_cls)
             except OSError:
@@ -242,7 +245,12 @@ class LanServerManager:
             return {"ok": True, "status": self.get_status()}
 
 
-def make_http_handler(store: Store, is_lan: bool = False, lan_mgr: LanServerManager | None = None):
+def make_http_handler(
+    store: Store,
+    is_lan: bool = False,
+    lan_mgr: LanServerManager | None = None,
+    plugin_mgr: PluginManager | None = None,
+):
     thumb_dir = store.data_dir / "cache" / "thumbs"
     custom_dir = store.data_dir / "custom_covers"
 
@@ -301,6 +309,56 @@ def make_http_handler(store: Store, is_lan: bool = False, lan_mgr: LanServerMana
                 self.send_header("Content-Disposition", f"{disp}; filename*=UTF-8''{encoded}")
             self.end_headers()
             self.wfile.write(data)
+
+        def _serve_file_range(self, file_path: Path, cache_control: str = "no-cache") -> None:
+            if not file_path.exists() or not file_path.is_file():
+                self.send_error(404)
+                return
+            mime, _ = mimetypes.guess_type(str(file_path))
+            if not mime:
+                mime = "application/octet-stream"
+            file_size = file_path.stat().st_size
+            range_hdr = self.headers.get("Range")
+            if range_hdr and range_hdr.startswith("bytes="):
+                spec = range_hdr[6:].split(",")[0].strip()
+                parts = spec.split("-")
+                try:
+                    start = int(parts[0]) if parts[0] else 0
+                    end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+                except ValueError:
+                    start, end = 0, file_size - 1
+                start = max(0, min(start, file_size - 1))
+                end = max(start, min(end, file_size - 1))
+                length = end - start + 1
+                self.send_response(206)
+                self.send_header("Content-Type", mime)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+                self.send_header("Content-Length", str(length))
+                self.send_header("Cache-Control", cache_control)
+                self.end_headers()
+                with file_path.open("rb") as f:
+                    f.seek(start)
+                    rem = length
+                    while rem > 0:
+                        chunk = f.read(min(65536, rem))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        rem -= len(chunk)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(file_size))
+            self.send_header("Cache-Control", cache_control)
+            self.end_headers()
+            with file_path.open("rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
 
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
@@ -448,6 +506,49 @@ def make_http_handler(store: Store, is_lan: bool = False, lan_mgr: LanServerMana
                     self.send_error(500)
                 return
 
+            if raw_path == "/api/plugins":
+                if not self._check_lan_auth(query):
+                    self._send_json({"ok": False, "error": "需要访问口令", "authRequired": True}, 401)
+                    return
+                items = plugin_mgr.list_plugins(only_enabled=True) if plugin_mgr else []
+                self._send_json({"ok": True, "plugins": items})
+                return
+
+            if raw_path.startswith("/plugins/"):
+                if not plugin_mgr:
+                    self.send_error(404)
+                    return
+                rest = raw_path[len("/plugins/"):]
+                if "/" not in rest:
+                    self.send_error(404)
+                    return
+                pid, rel_asset = rest.split("/", 1)
+                asset_path = plugin_mgr.resolve_asset(pid, rel_asset)
+                if not asset_path:
+                    self.send_error(404)
+                    return
+                self._serve_file_range(asset_path, "no-cache")
+                return
+
+            if raw_path.startswith("/api/plugin-file/"):
+                if not self._check_lan_auth(query):
+                    self.send_error(401)
+                    return
+                if not plugin_mgr:
+                    self.send_error(404)
+                    return
+                rest = raw_path[len("/api/plugin-file/"):]
+                if "/" not in rest:
+                    self.send_error(400)
+                    return
+                pid, subpath = rest.split("/", 1)
+                media_path = plugin_mgr.resolve_media(pid, subpath, query)
+                if not media_path:
+                    self.send_error(404)
+                    return
+                self._serve_file_range(media_path, "no-cache")
+                return
+
             # Static files under web/
             rel = raw_path.lstrip("/")
             target = (WEB_DIR / rel).resolve()
@@ -550,24 +651,82 @@ def make_http_handler(store: Store, is_lan: bool = False, lan_mgr: LanServerMana
                 })
                 return
 
+            if raw_path.startswith("/api/plugin/"):
+                if not self._check_lan_auth(query):
+                    self._send_json({"ok": False, "error": "需要访问口令", "authRequired": True}, 401)
+                    return
+                if not plugin_mgr:
+                    self._send_json({"ok": False, "error": "插件系统未启用"}, 503)
+                    return
+                rest = raw_path[len("/api/plugin/"):]
+                if "/" not in rest:
+                    self._send_json({"ok": False, "error": "缺少插件动作名"}, 400)
+                    return
+                pid, action = rest.split("/", 1)
+                body = self._read_json_body(20 * 1024 * 1024) or {}
+                res = plugin_mgr.call_backend(pid, action, body)
+                self._send_json(res, 200 if res.get("ok") else 400)
+                return
+
             self.send_error(404)
 
     return Handler
 
 
-def start_local_server(store: Store) -> int:
+def start_local_server(store: Store, plugin_mgr: PluginManager | None = None) -> int:
     port = find_free_port()
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_http_handler(store, is_lan=False))
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_http_handler(store, is_lan=False, plugin_mgr=plugin_mgr))
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     return port
 
 
 class DesktopApi:
-    def __init__(self, store: Store, lan_mgr: LanServerManager):
+    def __init__(self, store: Store, lan_mgr: LanServerManager, plugin_mgr: PluginManager | None = None):
         self.store = store
         self.lan_mgr = lan_mgr
+        self.plugin_mgr = plugin_mgr
         self._window: webview.Window | None = None
+
+    def list_plugins(self) -> dict[str, Any]:
+        items = self.plugin_mgr.list_plugins(only_enabled=False) if self.plugin_mgr else []
+        return {"ok": True, "plugins": items, "pluginsDir": str(PLUGINS_DIR)}
+
+    def set_plugin_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
+        if not self.plugin_mgr:
+            return {"ok": False, "error": "插件系统未启用"}
+        return self.plugin_mgr.set_enabled(plugin_id, bool(enabled))
+
+    def remove_plugin(self, plugin_id: str) -> dict[str, Any]:
+        if not self.plugin_mgr:
+            return {"ok": False, "error": "插件系统未启用"}
+        return self.plugin_mgr.remove_plugin(plugin_id)
+
+    def install_plugin_zip(self) -> dict[str, Any]:
+        if not self._window or not self.plugin_mgr:
+            return {"ok": False, "error": "窗口未就绪"}
+        result = self._window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("插件压缩包 (*.zip)",),
+        )
+        if not result:
+            return {"ok": False, "cancelled": True}
+        zpath = Path(result[0] if isinstance(result, (list, tuple)) else result)
+        return self.plugin_mgr.install_from_zip(zpath)
+
+    def open_plugins_dir(self) -> dict[str, Any]:
+        PLUGINS_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(PLUGINS_DIR))
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def call_plugin_backend(self, plugin_id: str, action: str, payload: Any = None) -> dict[str, Any]:
+        if not self.plugin_mgr:
+            return {"ok": False, "error": "插件系统未启用"}
+        return self.plugin_mgr.call_backend(plugin_id, action, payload)
 
     def get_lan_status(self) -> dict[str, Any]:
         return {"ok": True, "status": self.lan_mgr.get_status()}
@@ -1545,9 +1704,11 @@ class DesktopApi:
 def main() -> None:
     try:
         store = Store(DATA_DIR)
-        port = start_local_server(store)
-        lan_mgr = LanServerManager(store)
-        api = DesktopApi(store, lan_mgr)
+        plugin_mgr = PluginManager(PLUGINS_DIR, store, lambda cid: _resolve_card_file(store, cid))
+        port = start_local_server(store, plugin_mgr)
+        lan_mgr = LanServerManager(store, plugin_mgr)
+        api = DesktopApi(store, lan_mgr, plugin_mgr)
+        plugin_mgr.bind_api(api)
 
         w = int(store.config.get("windowWidth", 1360) or 1360)
         h = int(store.config.get("windowHeight", 860) or 860)

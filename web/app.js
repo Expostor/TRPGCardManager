@@ -877,6 +877,9 @@ async function loadLibrary(showNotice = false) {
       showToast(msg);
     }
     renderAll();
+    if (window.TRPGPlugins && window.TRPGPlugins._emit) {
+      window.TRPGPlugins._emit("library:loaded", state.library);
+    }
   } catch (err) {
     showToast(`读取目录失败：${err}`, true);
   }
@@ -1111,8 +1114,12 @@ function openDetailDialog(cardId) {
     logSel.value = "";
   }
   renderAutoMatchedLogs(card, matchedLogs);
+  renderPluginCardActions(card);
 
   document.getElementById("detail-dialog").showModal();
+  if (window.TRPGPlugins && window.TRPGPlugins._emit) {
+    window.TRPGPlugins._emit("card:opened", card);
+  }
 }
 
 const DICE_SPEAKER_RE = /(骰|公骰|三号机|二号机|一号机|bot|dice|海豹|kp|gm|旁白|系统)/i;
@@ -2613,11 +2620,330 @@ function bindEvents() {
       }
     }
   });
-  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, Update Check, Dice Roller, Backup, and Mobile Drawer events
+  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, Update Check, Dice Roller, Backup, Plugin Manager, and Mobile Drawer events
   bindLanAndSmartUpload();
   bindOnboarding();
   bindUpdateChecker();
   bindDiceAndBackup();
+  initPluginSystem();
+}
+
+/* ==================== Plugin SDK (window.TRPGPlugins) & Manager ==================== */
+const _pluginRegistry = {
+  toolbarButtons: [],
+  cardActions: [],
+  listeners: {},
+  loadedIds: new Set(),
+};
+
+function renderPluginToolbarButtons() {
+  const slot = document.getElementById("plugin-toolbar-slot");
+  if (!slot) return;
+  slot.innerHTML = "";
+  for (const cfg of _pluginRegistry.toolbarButtons) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn ghost";
+    btn.dataset.pluginBtn = cfg.id;
+    btn.textContent = cfg.label || cfg.id;
+    if (cfg.title) btn.title = cfg.title;
+    btn.addEventListener("click", () => {
+      try {
+        if (typeof cfg.onClick === "function") cfg.onClick();
+      } catch (err) {
+        showToast(`插件按钮执行失败：${err}`, true);
+      }
+    });
+    slot.appendChild(btn);
+  }
+}
+
+function renderPluginCardActions(card) {
+  const slot = document.getElementById("plugin-card-actions-slot");
+  if (!slot) return;
+  slot.innerHTML = "";
+  if (!card) return;
+  for (const act of _pluginRegistry.cardActions) {
+    if (Array.isArray(act.kinds) && act.kinds.length && !act.kinds.includes(card.kind)) continue;
+    if (Array.isArray(act.systems) && act.systems.length && !act.systems.includes(card.system)) continue;
+    if (Array.isArray(act.exts) && act.exts.length && !act.exts.includes(card.ext)) continue;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn ghost full";
+    btn.textContent = act.label || act.id;
+    btn.addEventListener("click", () => {
+      try {
+        if (typeof act.onClick === "function") act.onClick(card);
+      } catch (err) {
+        showToast(`插件动作执行失败：${err}`, true);
+      }
+    });
+    slot.appendChild(btn);
+  }
+}
+
+window.TRPGPlugins = {
+  version: "1.0.0",
+  registerToolbarButton(cfg) {
+    if (!cfg || !cfg.id) return;
+    _pluginRegistry.toolbarButtons = _pluginRegistry.toolbarButtons.filter((b) => b.id !== cfg.id);
+    _pluginRegistry.toolbarButtons.push(cfg);
+    renderPluginToolbarButtons();
+  },
+  unregisterToolbarButton(id) {
+    _pluginRegistry.toolbarButtons = _pluginRegistry.toolbarButtons.filter((b) => b.id !== id);
+    renderPluginToolbarButtons();
+  },
+  registerCardAction(cfg) {
+    if (!cfg || !cfg.id) return;
+    _pluginRegistry.cardActions = _pluginRegistry.cardActions.filter((a) => a.id !== cfg.id);
+    _pluginRegistry.cardActions.push(cfg);
+  },
+  unregisterCardAction(id) {
+    _pluginRegistry.cardActions = _pluginRegistry.cardActions.filter((a) => a.id !== id);
+  },
+  openModal({ title = "插件窗口", html = "", wide = false, onMount = null } = {}) {
+    const dlg = document.getElementById("plugin-modal-dialog");
+    const titleEl = document.getElementById("plugin-modal-title");
+    const bodyEl = document.getElementById("plugin-modal-body");
+    if (!dlg || !titleEl || !bodyEl) return;
+    dlg.classList.toggle("plugin-modal-wide", Boolean(wide));
+    titleEl.textContent = title;
+    bodyEl.innerHTML = html;
+    if (!dlg.open) dlg.showModal();
+    if (typeof onMount === "function") {
+      try {
+        onMount(bodyEl, dlg);
+      } catch (err) {
+        showToast(`插件弹窗渲染出错：${err}`, true);
+      }
+    }
+  },
+  closeModal() {
+    const dlg = document.getElementById("plugin-modal-dialog");
+    if (dlg && dlg.open) dlg.close();
+  },
+  setBackground({ type = "image", url = "", html = "", opacity = 1, blur = 0 } = {}) {
+    const layer = document.getElementById("plugin-bg-layer");
+    if (!layer) return;
+    layer.innerHTML = "";
+    layer.style.opacity = String(Math.max(0.05, Math.min(1, Number(opacity) || 1)));
+    layer.style.filter = blur > 0 ? `blur(${Number(blur)}px)` : "";
+    if (type === "video" && url) {
+      const v = document.createElement("video");
+      v.src = url;
+      v.autoplay = true;
+      v.loop = true;
+      v.muted = true;
+      v.playsInline = true;
+      layer.appendChild(v);
+    } else if (type === "image" && url) {
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = "";
+      layer.appendChild(img);
+    } else if (type === "iframe" && url) {
+      const ifr = document.createElement("iframe");
+      ifr.src = url;
+      ifr.sandbox = "allow-scripts allow-same-origin";
+      layer.appendChild(ifr);
+    } else if (type === "html" && html) {
+      layer.innerHTML = html;
+    } else {
+      this.clearBackground();
+      return;
+    }
+    layer.hidden = false;
+    document.body.classList.add("has-plugin-bg");
+  },
+  clearBackground() {
+    const layer = document.getElementById("plugin-bg-layer");
+    if (layer) {
+      layer.innerHTML = "";
+      layer.hidden = true;
+      layer.style.filter = "";
+      layer.style.opacity = "";
+    }
+    document.body.classList.remove("has-plugin-bg");
+  },
+  on(event, handler) {
+    if (!event || typeof handler !== "function") return;
+    if (!_pluginRegistry.listeners[event]) _pluginRegistry.listeners[event] = [];
+    _pluginRegistry.listeners[event].push(handler);
+  },
+  off(event, handler) {
+    const list = _pluginRegistry.listeners[event];
+    if (!list) return;
+    _pluginRegistry.listeners[event] = list.filter((fn) => fn !== handler);
+  },
+  _emit(event, payload) {
+    const list = _pluginRegistry.listeners[event] || [];
+    for (const fn of list) {
+      try {
+        fn(payload);
+      } catch (err) {
+        console.error(`[TRPGPlugins] event ${event} error:`, err);
+      }
+    }
+  },
+  getCards() {
+    return (state.library && state.library.cards) ? state.library.cards.slice() : [];
+  },
+  getProfile() {
+    return (state.library && state.library.profile) ? { ...state.library.profile } : {};
+  },
+  getConfig() {
+    return (state.library && state.library.config) ? { ...state.library.config } : {};
+  },
+  showToast(msg, isError = false) {
+    showToast(msg, isError);
+  },
+  async refreshLibrary() {
+    await loadLibrary(false);
+    return state.library;
+  },
+  async callBackend(pluginId, action, payload = {}) {
+    if (!isWebMode && api() && api().call_plugin_backend) {
+      return await api().call_plugin_backend(pluginId, action, payload);
+    }
+    return await _webFetchJson(`/api/plugin/${encodeURIComponent(pluginId)}/${encodeURIComponent(action)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    });
+  },
+  getMediaUrl(pluginId, subpath, params = {}) {
+    const q = new URLSearchParams(params);
+    if (lanAuthToken) q.set("token", lanAuthToken);
+    const qs = q.toString();
+    return `/api/plugin-file/${encodeURIComponent(pluginId)}/${subpath}${qs ? `?${qs}` : ""}`;
+  },
+};
+
+async function loadEnabledPlugins() {
+  try {
+    const res = await _webFetchJson("/api/plugins");
+    if (!res || !res.ok || !Array.isArray(res.plugins)) return;
+    for (const pl of res.plugins) {
+      if (_pluginRegistry.loadedIds.has(pl.id)) continue;
+      _pluginRegistry.loadedIds.add(pl.id);
+      if (pl.style) {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = `/plugins/${encodeURIComponent(pl.id)}/${pl.style}?v=${encodeURIComponent(pl.version || "1")}`;
+        link.dataset.pluginAsset = pl.id;
+        document.head.appendChild(link);
+      }
+      if (pl.entry) {
+        const script = document.createElement("script");
+        script.src = `/plugins/${encodeURIComponent(pl.id)}/${pl.entry}?v=${encodeURIComponent(pl.version || "1")}`;
+        script.dataset.pluginAsset = pl.id;
+        script.onerror = () => showToast(`插件「${pl.name}」脚本加载失败`, true);
+        document.body.appendChild(script);
+      }
+    }
+  } catch (err) {
+    console.error("[TRPGPlugins] load error:", err);
+  }
+}
+
+async function renderPluginManagerList() {
+  const host = document.getElementById("plugin-manager-list");
+  const dirHint = document.getElementById("plugin-dir-hint");
+  if (!host || isWebMode || !api() || !api().list_plugins) return;
+  const res = await api().list_plugins();
+  if (!res || !res.ok) return;
+  if (dirHint && res.pluginsDir) {
+    dirHint.textContent = `插件目录：${res.pluginsDir}`;
+  }
+  const items = res.plugins || [];
+  if (!items.length) {
+    host.innerHTML = `<div class="mono-sub" style="padding:18px 0;text-align:center">暂未安装任何插件。将插件放入 plugins/ 目录或点击上方「导入插件 (.zip)」即可扩展功能。</div>`;
+    return;
+  }
+  host.innerHTML = items
+    .map(
+      (pl) => `<div class="plugin-item-card${pl.enabled ? "" : " disabled"}">
+        <div class="plugin-item-info">
+          <div class="plugin-item-title">
+            <span>🧩 ${escapeHtml(pl.name)}</span>
+            <span class="plugin-item-ver">v${escapeHtml(pl.version)}</span>
+            ${pl.author ? `<span class="mono-sub">by ${escapeHtml(pl.author)}</span>` : ""}
+          </div>
+          <div class="plugin-item-desc">${escapeHtml(pl.description || "无简介")}</div>
+        </div>
+        <div class="plugin-item-actions">
+          <label class="toggle-line" style="padding:0">
+            <input type="checkbox" data-plugin-toggle="${escapeHtml(pl.id)}"${pl.enabled ? " checked" : ""} />
+            <span style="font-size:12.5px">${pl.enabled ? "已启用" : "已禁用"}</span>
+          </label>
+          <button type="button" class="btn small danger-text" data-plugin-remove="${escapeHtml(pl.id)}">卸载</button>
+        </div>
+      </div>`
+    )
+    .join("");
+
+  host.querySelectorAll("[data-plugin-toggle]").forEach((chk) => {
+    chk.addEventListener("change", async () => {
+      const pid = chk.dataset.pluginToggle;
+      const r = await api().set_plugin_enabled(pid, chk.checked);
+      if (r && r.ok) {
+        await renderPluginManagerList();
+        showToast(chk.checked ? "已启用插件（点「重载插件」或重启生效）" : "已禁用插件（重启或重载后生效）");
+      } else {
+        showToast((r && r.error) || "操作失败", true);
+      }
+    });
+  });
+
+  host.querySelectorAll("[data-plugin-remove]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const pid = btn.dataset.pluginRemove;
+      const r = await api().remove_plugin(pid);
+      if (r && r.ok) {
+        await renderPluginManagerList();
+        showToast("已卸载插件（重启或重载后彻底清理）");
+      } else {
+        showToast((r && r.error) || "卸载失败", true);
+      }
+    });
+  });
+}
+
+function initPluginSystem() {
+  const installBtn = document.getElementById("btn-plugin-install");
+  const openDirBtn = document.getElementById("btn-plugin-open-dir");
+  const reloadBtn = document.getElementById("btn-plugin-reload");
+  const pluginsTabBtn = document.querySelector('[data-set-tab="plugins"]');
+
+  if (pluginsTabBtn) {
+    pluginsTabBtn.addEventListener("click", () => renderPluginManagerList());
+  }
+  if (installBtn) {
+    installBtn.addEventListener("click", async () => {
+      const res = await api().install_plugin_zip();
+      if (res && res.ok) {
+        await renderPluginManagerList();
+        await loadEnabledPlugins();
+        showToast(`已安装插件：${res.pluginId}`);
+      } else if (res && !res.cancelled) {
+        showToast((res && res.error) || "安装失败", true);
+      }
+    });
+  }
+  if (openDirBtn) {
+    openDirBtn.addEventListener("click", async () => {
+      await api().open_plugins_dir();
+    });
+  }
+  if (reloadBtn) {
+    reloadBtn.addEventListener("click", () => {
+      window.location.reload();
+    });
+  }
+
+  // Load enabled plugins after initial UI is ready
+  setTimeout(() => loadEnabledPlugins(), 200);
 }
 
 const diceHistory = [];
@@ -2680,6 +3006,9 @@ function recordDiceRoll(label, total, detail) {
   if (numEl) numEl.textContent = String(total);
   if (detEl) detEl.textContent = detail;
   renderDiceHistory();
+  if (window.TRPGPlugins && window.TRPGPlugins._emit) {
+    window.TRPGPlugins._emit("dice:rolled", { label, total, detail });
+  }
 }
 
 function renderDiceHistory() {

@@ -2310,3 +2310,144 @@ body.web-mode .desktop-only {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+
+/* ==================== Plugin System, Background Layer & Manager ==================== */
+.plugin-bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.plugin-bg-layer video,
+.plugin-bg-layer img,
+.plugin-bg-layer iframe {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 0;
+  display: block;
+}
+
+body.has-plugin-bg .app-shell {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+body.has-plugin-bg .sidebar {
+  background: color-mix(in srgb, var(--bg-surface) 74%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+body.has-plugin-bg .main-area {
+  background: color-mix(in srgb, var(--bg-main) 68%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+body.has-plugin-bg .toolbar {
+  background: color-mix(in srgb, var(--bg-surface) 76%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+body.has-plugin-bg .card,
+body.has-plugin-bg .list-row {
+  background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.plugin-toolbar-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plugin-toolbar-slot:empty {
+  display: none;
+}
+
+.plugin-card-actions-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plugin-card-actions-slot:empty {
+  display: none;
+}
+
+dialog.modal.plugin-modal-wide {
+  width: min(980px, 94vw);
+  max-width: 94vw;
+}
+
+.plugin-mgr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plugin-item-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.plugin-item-card.disabled {
+  opacity: 0.62;
+}
+
+.plugin-item-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.plugin-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.plugin-item-ver {
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.plugin-item-desc {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.plugin-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}

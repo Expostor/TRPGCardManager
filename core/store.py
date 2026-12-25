@@ -39,6 +39,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "lanAllowUpload": False,
     "lanPin": "",
     "onboardingDone": False,
+    "disabledPlugins": [],
 }
 
 

@@ -11,6 +11,8 @@ dist/
 # User local data & caches
 data/
 exports/
+plugins/
+library/
 
 # OS & shortcuts
 *.lnk

@@ -15,6 +15,9 @@
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
+  <!-- Plugin Dynamic Background Layer (Wallpaper Engine / Custom Themes) -->
+  <div id="plugin-bg-layer" class="plugin-bg-layer" hidden aria-hidden="true"></div>
+
   <div class="app-shell">
     <!-- Sidebar -->
     <aside class="sidebar" aria-label="分类导航">
@@ -134,6 +137,7 @@
           </div>
 
           <button class="btn ghost" id="btn-batch-mode" aria-pressed="false" title="开启多选以批量修改分类或标签">☑ 批量整理</button>
+          <div class="plugin-toolbar-slot" id="plugin-toolbar-slot"></div>
           <button class="btn ghost" id="btn-dice-roller" title="打开跑团掷骰器">🎲 掷骰</button>
           <button class="btn ghost update-pill-btn" id="btn-update-badge" hidden title="发现新版本，点击查看更新详情">✨ 新版本</button>
           <button class="btn ghost" id="btn-lan-share" title="开启局域网手机扫码浏览与上传">📱 局域网</button>
@@ -213,7 +217,8 @@
         <div class="file-actions">
           <button class="btn primary full" id="btn-detail-read-log" hidden>🎨 染色阅读 Log</button>
           <button class="btn ghost full" id="btn-detail-export-html" hidden>🌐 导出染色 HTML</button>
-          <button class="btn primary full" id="btn-detail-open">打开原文件</button>
+          <button class="btn ghost full" id="btn-detail-open">打开原文件</button>
+          <div class="plugin-card-actions-slot" id="plugin-card-actions-slot"></div>
           <button class="btn ghost full" id="btn-detail-export">🖼️ 导出分享卡 PNG</button>
           <button class="btn ghost full" id="btn-detail-edit-text" hidden>在线编辑文本</button>
           <button class="btn ghost full" id="btn-detail-reveal">在文件夹中显示</button>
@@ -431,6 +436,7 @@
       <button type="button" class="tab-btn active" data-set-tab="profile" role="tab" aria-selected="true">👤 个人简介</button>
       <button type="button" class="tab-btn" data-set-tab="dirs" role="tab" aria-selected="false">📁 目录与扫描</button>
       <button type="button" class="tab-btn" data-set-tab="pref" role="tab" aria-selected="false">🎨 外观与维护</button>
+      <button type="button" class="tab-btn" data-set-tab="plugins" role="tab" aria-selected="false">🧩 插件管理</button>
     </div>
 
     <!-- Settings Tab 1: Profile (PL-Life inspired) -->
@@ -693,12 +699,39 @@
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.3.3</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.4.0</span>)</button>
         </div>
       </div>
 
       <div class="settings-note">
         <strong>常用快捷键</strong>：<code>Ctrl+F</code> 搜索 · <code>Ctrl+N</code> 新增文件 · <code>F5</code> 刷新 · <code>Ctrl/Shift+点击</code> 多选 · <strong>拖拽卡片</strong>到左侧分类可直接归类。
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn primary" data-close-dialog="settings-dialog">完成</button>
+      </div>
+    </div>
+
+    <!-- Settings Tab 4: Plugin Manager -->
+    <div class="edit-form modal-pad settings-scroll" data-set-panel="plugins" hidden>
+      <div class="plugin-mgr-head">
+        <div>
+          <div style="font-weight:700;font-size:14.5px">独立插件扩展系统（Plugin API v1）</div>
+          <div class="mono-sub" id="plugin-dir-hint">插件存放于程序同级 plugins/ 目录，主程序不内置具体插件</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn small primary" id="btn-plugin-install">📥 导入插件 (.zip)</button>
+          <button type="button" class="btn small ghost" id="btn-plugin-open-dir">📂 打开 plugins/</button>
+          <button type="button" class="btn small ghost" id="btn-plugin-reload">↻ 重载插件</button>
+        </div>
+      </div>
+
+      <div class="plugin-list" id="plugin-manager-list">
+        <div class="mono-sub" style="padding:18px 0;text-align:center">暂未安装任何插件。将插件放入 plugins/ 目录或点击上方「导入插件 (.zip)」即可扩展功能。</div>
+      </div>
+
+      <div class="settings-note">
+        <strong>支持扩展能力</strong>：顶栏按钮 · 按规则/后缀挂载卡片编辑动作 · 独立后端路由（如 AI MCP 桥接）· 窗口动态背景层（如 Wallpaper Engine）。详见仓库内 <code>PLUGINS.md</code>。
       </div>
 
       <div class="modal-footer">
@@ -1136,6 +1169,15 @@
         <div class="mono-sub">暂无掷骰记录</div>
       </div>
     </div>
+  </dialog>
+
+  <!-- Generic Plugin Modal Dialog -->
+  <dialog id="plugin-modal-dialog" class="modal" closedby="any" aria-labelledby="plugin-modal-title">
+    <div class="modal-header">
+      <h2 id="plugin-modal-title">🧩 插件窗口</h2>
+      <button class="close-btn" data-close-dialog="plugin-modal-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-pad" id="plugin-modal-body"></div>
   </dialog>
 
   <div class="toast-host" id="toast-host" aria-live="polite"></div>
