@@ -467,6 +467,7 @@ function renderProfile() {
 /* Render Sidebar */
 function renderSidebar() {
   renderProfile();
+  const cfg = state.library.config || {};
   const s = state.library.stats || {};
   document.getElementById("count-character").textContent = s.character ?? 0;
   document.getElementById("count-template").textContent = s.template ?? 0;
@@ -484,13 +485,15 @@ function renderSidebar() {
     btn.classList.toggle("active", btn.dataset.kind === state.filterKind);
   });
 
-  // Compute system counts scoped to rulebooks / logs / cards so sidebar numbers match current view
+  // Compute system counts scoped to rulebooks / logs / modules / cards so sidebar numbers match current view
   const inRulebooks = state.filterKind === "rulebook";
   const inLogs = state.filterKind === "log";
+  const inModules = state.filterKind === "module";
   const scopedCards = (state.library.cards || []).filter((c) => {
     if (inRulebooks) return c.kind === "rulebook";
     if (inLogs) return c.kind === "log";
-    return c.kind !== "rulebook" && c.kind !== "log";
+    if (inModules) return c.kind === "module";
+    return c.kind !== "rulebook" && c.kind !== "log" && c.kind !== "module";
   });
   const scopedMap = {};
   scopedCards.forEach((c) => {
