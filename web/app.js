@@ -2631,10 +2631,40 @@ function bindEvents() {
 /* ==================== Plugin SDK (window.TRPGPlugins) & Manager ==================== */
 const _pluginRegistry = {
   toolbarButtons: [],
+  settingsActions: [],
   cardActions: [],
   listeners: {},
   loadedIds: new Set(),
 };
+
+function renderPluginSettingsActions() {
+  const row = document.getElementById("plugin-settings-row");
+  const slot = document.getElementById("plugin-settings-slot");
+  if (!row || !slot) return;
+  slot.innerHTML = "";
+  if (!_pluginRegistry.settingsActions.length) {
+    row.hidden = true;
+    return;
+  }
+  row.hidden = false;
+  for (const cfg of _pluginRegistry.settingsActions) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small ghost";
+    btn.textContent = cfg.label || cfg.id;
+    if (cfg.title) btn.title = cfg.title;
+    btn.addEventListener("click", () => {
+      const setDlg = document.getElementById("settings-dialog");
+      if (setDlg && setDlg.open) setDlg.close();
+      try {
+        if (typeof cfg.onClick === "function") cfg.onClick();
+      } catch (err) {
+        showToast(`插件功能执行失败：${err}`, true);
+      }
+    });
+    slot.appendChild(btn);
+  }
+}
 
 function renderPluginToolbarButtons() {
   const slot = document.getElementById("plugin-toolbar-slot");
@@ -2693,6 +2723,16 @@ window.TRPGPlugins = {
   unregisterToolbarButton(id) {
     _pluginRegistry.toolbarButtons = _pluginRegistry.toolbarButtons.filter((b) => b.id !== id);
     renderPluginToolbarButtons();
+  },
+  registerSettingsAction(cfg) {
+    if (!cfg || !cfg.id) return;
+    _pluginRegistry.settingsActions = _pluginRegistry.settingsActions.filter((a) => a.id !== cfg.id);
+    _pluginRegistry.settingsActions.push(cfg);
+    renderPluginSettingsActions();
+  },
+  unregisterSettingsAction(id) {
+    _pluginRegistry.settingsActions = _pluginRegistry.settingsActions.filter((a) => a.id !== id);
+    renderPluginSettingsActions();
   },
   registerCardAction(cfg) {
     if (!cfg || !cfg.id) return;
@@ -2873,6 +2913,11 @@ async function renderPluginManagerList() {
           <div class="plugin-item-desc">${escapeHtml(pl.description || "无简介")}</div>
         </div>
         <div class="plugin-item-actions">
+          ${
+            pl.enabled && _pluginRegistry.settingsActions.some((a) => a.pluginId === pl.id)
+              ? `<button type="button" class="btn small primary" data-plugin-open="${escapeHtml(pl.id)}">打开设置</button>`
+              : ""
+          }
           <label class="toggle-line" style="padding:0">
             <input type="checkbox" data-plugin-toggle="${escapeHtml(pl.id)}"${pl.enabled ? " checked" : ""} />
             <span style="font-size:12.5px">${pl.enabled ? "已启用" : "已禁用"}</span>
@@ -2882,6 +2927,18 @@ async function renderPluginManagerList() {
       </div>`
     )
     .join("");
+
+  host.querySelectorAll("[data-plugin-open]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pid = btn.dataset.pluginOpen;
+      const act = _pluginRegistry.settingsActions.find((a) => a.pluginId === pid);
+      if (act && typeof act.onClick === "function") {
+        const setDlg = document.getElementById("settings-dialog");
+        if (setDlg && setDlg.open) setDlg.close();
+        act.onClick();
+      }
+    });
+  });
 
   host.querySelectorAll("[data-plugin-toggle]").forEach((chk) => {
     chk.addEventListener("change", async () => {

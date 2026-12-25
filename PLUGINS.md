@@ -43,7 +43,8 @@ plugins/
 所有已启用插件的 `main.js` 加载时，均可直接访问全局 `window.TRPGPlugins`（当前版本 `1.0.0`）：
 
 ### 界面扩展
-- `TRPGPlugins.registerToolbarButton({ id, label, title, onClick })`：在顶栏注册按钮。
+- `TRPGPlugins.registerToolbarButton({ id, label, title, onClick })`：在顶栏注册按钮（仅限极高频工具使用）。
+- `TRPGPlugins.registerSettingsAction({ id, pluginId, label, title, onClick })`：在「⚙️ 设置 → 🎨 外观与维护」及「🧩 插件管理」对应插件行上注册入口按钮（推荐，不占顶栏空间）。
 - `TRPGPlugins.unregisterToolbarButton(id)`：移除顶栏按钮。
 - `TRPGPlugins.registerCardAction({ id, label, kinds, systems, exts, onClick })`：在卡片详情左侧注册动作按钮，可按 `kinds`（如 `["character"]`）、`systems`（如 `["COC", "红心杯"]`）、`exts`（如 `["xlsx", "docx"]`）精准过滤，`onClick(card)` 会收到当前卡片完整对象。
 - `TRPGPlugins.openModal({ title, html, wide, onMount })` / `TRPGPlugins.closeModal()`：复用主程序主题弹出自定义模态框（`wide: true` 可启用宽屏编辑弹窗）。
