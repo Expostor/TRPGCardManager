@@ -323,6 +323,25 @@ function updateBatchBar() {
   document.getElementById("batch-count").textContent = `已选 ${count} 项`;
 }
 
+async function runMoveToBucket(ids, bucket) {
+  if (!ids || ids.length === 0 || !bucket) return;
+  setTopLoading(true);
+  try {
+    const res = await api().move_cards_to_bucket(ids, bucket);
+    if (res && res.ok) {
+      state.library = res.library;
+      state.selectedIds.clear();
+      renderAll();
+      const errNote = res.errors && res.errors.length ? `（${res.errors.length} 个跳过：${res.errors[0]}）` : "";
+      showToast(`已将 ${res.moved} 个文件移动到「${res.label}」文件夹${errNote}`);
+    } else {
+      showToast((res && res.error) || "移动文件失败", true);
+    }
+  } finally {
+    setTopLoading(false);
+  }
+}
+
 async function runBatchUpdate(ids, patch, successMsg) {
   if (!ids || ids.length === 0) return;
   const res = await api().batch_update_cards(ids, patch);
@@ -1882,7 +1901,24 @@ function bindEvents() {
 
     if (kind === "character" || kind === "template" || kind === "other") {
       attachDropTarget(btn, async (ids) => {
-        await runBatchUpdate(ids, { kind }, `已将 ${ids.length} 项归为「${KIND_LABELS[kind]}」`);
+        const externalIds = ids.filter((id) => id.startsWith("rb::") || id.startsWith("log::") || id.startsWith("mod::"));
+        if (externalIds.length > 0) {
+          await runMoveToBucket(ids, "cards");
+        } else {
+          await runBatchUpdate(ids, { kind }, `已将 ${ids.length} 项归为「${KIND_LABELS[kind]}」`);
+        }
+      });
+    } else if (kind === "module") {
+      attachDropTarget(btn, async (ids) => {
+        await runMoveToBucket(ids, "modules");
+      });
+    } else if (kind === "rulebook") {
+      attachDropTarget(btn, async (ids) => {
+        await runMoveToBucket(ids, "rulebooks");
+      });
+    } else if (kind === "log") {
+      attachDropTarget(btn, async (ids) => {
+        await runMoveToBucket(ids, "logs");
       });
     } else if (kind === "starred") {
       attachDropTarget(btn, async (ids) => {
@@ -1960,6 +1996,17 @@ function bindEvents() {
     const ids = Array.from(state.selectedIds);
     await runBatchUpdate(ids, { kind: val }, `已将 ${ids.length} 项改为「${KIND_LABELS[val]}」`);
   });
+
+  const batchBucketSel = document.getElementById("batch-bucket-select");
+  if (batchBucketSel) {
+    batchBucketSel.addEventListener("change", async (e) => {
+      const bucket = e.target.value;
+      e.target.value = "";
+      if (!bucket || state.selectedIds.size === 0) return;
+      const ids = Array.from(state.selectedIds);
+      await runMoveToBucket(ids, bucket);
+    });
+  }
 
   document.getElementById("btn-batch-rip").addEventListener("click", async () => {
     const ids = Array.from(state.selectedIds);
@@ -2471,6 +2518,15 @@ function bindEvents() {
       const ids = getContextActionIds();
       hideContextMenu();
       await runBatchUpdate(ids, { kind }, `已将 ${ids.length} 项归为「${KIND_LABELS[kind]}」`);
+    });
+  });
+
+  document.querySelectorAll("#context-menu [data-ctx-bucket]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const bucket = btn.dataset.ctxBucket;
+      const ids = getContextActionIds();
+      hideContextMenu();
+      await runMoveToBucket(ids, bucket);
     });
   });
 

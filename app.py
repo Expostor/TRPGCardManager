@@ -1009,6 +1009,63 @@ class DesktopApi:
         self.store.save_meta()
         return {"ok": True, "count": changed, "library": scan_library(self.store)}
 
+    def move_cards_to_bucket(self, card_ids: list[str], target_bucket: str) -> dict[str, Any]:
+        if not card_ids:
+            return {"ok": False, "error": "未选中任何文件"}
+        bucket_map = {
+            "cards": ("sourceDir", "", "人物卡"),
+            "rulebooks": ("rulebookDir", "rb::", "规则书"),
+            "logs": ("logDir", "log::", "跑团 Log"),
+            "modules": ("moduleDir", "mod::", "跑团模组"),
+        }
+        if target_bucket not in bucket_map:
+            return {"ok": False, "error": f"不支持的目标库：{target_bucket}"}
+        dir_key, new_prefix, label = bucket_map[target_bucket]
+        raw_dest = str(self.store.config.get(dir_key, "") or "").strip()
+        if not raw_dest:
+            return {"ok": False, "error": f"尚未在设置中配置「{label}」文件夹路径"}
+        dest_dir = Path(raw_dest).resolve()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+
+        moved = 0
+        errors: list[str] = []
+        for cid in card_ids:
+            _, src, _ = self._resolve_card_path(cid)
+            if not src or not src.exists() or not src.is_file():
+                errors.append(f"{cid}：文件不存在")
+                continue
+            try:
+                if src.parent.resolve() == dest_dir:
+                    continue
+            except Exception:
+                pass
+            dst = _unique_dest_path(dest_dir, src.name)
+            try:
+                shutil.move(str(src), str(dst))
+            except PermissionError:
+                errors.append(f"{src.name}：文件可能正被其他软件占用")
+                continue
+            except Exception as exc:
+                errors.append(f"{src.name}：{exc}")
+                continue
+            rel_posix = dst.relative_to(dest_dir).as_posix()
+            new_id = f"{new_prefix}{rel_posix}" if new_prefix else dst.name
+            self.store.rename_key(cid, new_id)
+            if target_bucket != "cards":
+                # Ensure card doesn't carry a stale character/template kind override
+                self.store.update_card_meta(new_id, {"kind": None})
+            moved += 1
+
+        if moved == 0 and errors:
+            return {"ok": False, "error": errors[0], "errors": errors}
+        return {
+            "ok": True,
+            "moved": moved,
+            "label": label,
+            "errors": errors,
+            "library": self.get_library(),
+        }
+
     def export_card_png(self, card_id: str) -> dict[str, Any]:
         lib = scan_library(self.store)
         card = next((c for c in lib["cards"] if c["id"] == card_id), None)

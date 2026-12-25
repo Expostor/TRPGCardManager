@@ -195,6 +195,13 @@
             <option value="template">空白模板卡</option>
             <option value="other">GM表 / 杂项</option>
           </select>
+          <select id="batch-bucket-select" aria-label="批量移动文件到其他库">
+            <option value="">📦 移动到文件夹…</option>
+            <option value="modules">🗺️ 移至模组库</option>
+            <option value="rulebooks">📚 移至规则书库</option>
+            <option value="logs">📜 移至跑团 Log</option>
+            <option value="cards">🎭 移至人物卡</option>
+          </select>
           <button class="btn small ghost" id="btn-batch-tag">＋ 加标签</button>
           <button class="btn small ghost" id="btn-batch-star">★ 收藏</button>
           <button class="btn small ghost" id="btn-batch-unstar">☆ 取消收藏</button>
@@ -773,7 +780,7 @@
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.6.1</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.6.2</span>)</button>
         </div>
       </div>
 
@@ -916,6 +923,15 @@
         <button class="ctx-item" data-ctx-kind="character">角色卡</button>
         <button class="ctx-item" data-ctx-kind="template">空白模板卡</button>
         <button class="ctx-item" data-ctx-kind="other">GM表 / 杂项</button>
+      </div>
+    </div>
+    <div class="ctx-sub-wrap" id="ctx-move-bucket-wrap">
+      <div class="ctx-item ctx-has-sub" role="menuitem">📦 移动文件至其他库 <span>▸</span></div>
+      <div class="ctx-submenu">
+        <button class="ctx-item" data-ctx-bucket="modules">🗺️ 移至模组库（换文件夹）</button>
+        <button class="ctx-item" data-ctx-bucket="rulebooks">📚 移至规则书库（换文件夹）</button>
+        <button class="ctx-item" data-ctx-bucket="logs">📜 移至跑团 Log（换文件夹）</button>
+        <button class="ctx-item" data-ctx-bucket="cards">🎭 移至人物卡（换文件夹）</button>
       </div>
     </div>
     <div class="ctx-sep"></div>
