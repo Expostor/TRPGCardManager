@@ -870,16 +870,28 @@ function openContextMenu(x, y, cardId) {
   document.getElementById("ctx-copy-st-btn").hidden = !(card.parsed && card.parsed.stCommand);
 
   menu.hidden = false;
-  const mw = menu.offsetWidth || 190;
+  const mw = menu.offsetWidth || 196;
   const mh = menu.offsetHeight || 280;
-  const left = Math.min(x, window.innerWidth - mw - 10);
-  const top = Math.min(y, window.innerHeight - mh - 10);
-  menu.style.left = `${Math.max(8, left)}px`;
-  menu.style.top = `${Math.max(8, top)}px`;
+  const spaceRight = window.innerWidth - x - 10;
+  const spaceLeft = x - 10;
+  const left = spaceRight < mw && spaceLeft > spaceRight ? Math.max(8, x - mw) : Math.max(8, Math.min(x, window.innerWidth - mw - 10));
 
-  // Flip submenu to the left if near right edge
-  const flipLeft = left + mw + 165 > window.innerWidth;
-  menu.querySelectorAll(".ctx-sub-wrap").forEach((w) => w.classList.toggle("flip-left", flipLeft));
+  const spaceBelow = window.innerHeight - y - 10;
+  const spaceAbove = y - 10;
+  const top = spaceBelow < mh && spaceAbove > spaceBelow ? Math.max(8, y - mh) : Math.max(8, Math.min(y, window.innerHeight - mh - 10));
+
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+
+  // Flip submenu horizontally and vertically based on remaining viewport space
+  const flipLeft = left + mw + 210 > window.innerWidth;
+  menu.querySelectorAll(".ctx-sub-wrap").forEach((w) => {
+    w.classList.toggle("flip-left", flipLeft);
+    const rect = w.getBoundingClientRect();
+    const subBelow = window.innerHeight - rect.top - 10;
+    const subAbove = rect.bottom - 10;
+    w.classList.toggle("flip-up", subBelow < 220 && subAbove > subBelow);
+  });
 }
 
 function hideContextMenu() {

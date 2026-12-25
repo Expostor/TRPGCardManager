@@ -1745,8 +1745,8 @@ body.batch-mode .card-select-badge,
   position: absolute;
   left: calc(100% - 2px);
   top: -4px;
-  min-width: 152px;
-  max-height: 280px;
+  min-width: 196px;
+  max-height: min(280px, calc(100vh - 24px));
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border-strong);
@@ -1755,12 +1755,19 @@ body.batch-mode .card-select-badge,
   box-shadow: var(--shadow);
   z-index: 9510;
 }
+.ctx-submenu .ctx-item {
+  white-space: nowrap;
+}
 .ctx-sub-wrap:hover > .ctx-submenu {
   display: block;
 }
 .ctx-sub-wrap.flip-left > .ctx-submenu {
   left: auto;
   right: calc(100% - 2px);
+}
+.ctx-sub-wrap.flip-up > .ctx-submenu {
+  top: auto;
+  bottom: -4px;
 }
 
 /* Custom subtle scrollbars */
