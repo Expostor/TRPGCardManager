@@ -367,6 +367,8 @@ function getFilteredCards() {
   });
 
   list.sort((a, b) => {
+    const starDiff = Number(Boolean(b.starred)) - Number(Boolean(a.starred));
+    if (starDiff !== 0) return starDiff;
     switch (state.sort) {
       case "name-asc":
         return a.displayName.localeCompare(b.displayName, "zh-CN");
@@ -376,7 +378,7 @@ function getFilteredCards() {
           a.displayName.localeCompare(b.displayName, "zh-CN")
         );
       case "star-desc":
-        return Number(b.starred) - Number(a.starred) || b.mtime - a.mtime;
+        return b.mtime - a.mtime;
       case "mtime-desc":
       default:
         return b.mtime - a.mtime;
@@ -667,10 +669,12 @@ function renderCards() {
         const histCount = (c.history || []).length;
         const histHtml = histCount > 0 ? `<span class="pill">📖 ${histCount}团</span>` : "";
         const ribbonHtml = c.ripped ? `<div class="ripped-ribbon">已 撕 卡 · R.I.P</div>` : "";
+        const pinBadgeHtml = c.starred ? `<div class="card-pin-badge">★ 置顶收藏</div>` : "";
 
-        return `<article class="card${selected ? " selected" : ""}${c.ripped ? " ripped" : ""}" data-id="${escapeHtml(c.id)}" draggable="true" style="--sys-color:${sysColor}">
+        return `<article class="card${selected ? " selected" : ""}${c.ripped ? " ripped" : ""}${c.starred ? " is-starred" : ""}" data-id="${escapeHtml(c.id)}" draggable="true" style="--sys-color:${sysColor}">
           <div class="card-cover">
             ${coverHtml}
+            ${pinBadgeHtml}
             ${ribbonHtml}
             <button class="card-select-badge" data-action="select" title="勾选/取消勾选" aria-label="选择">
               ${selected ? "✓" : ""}
@@ -709,10 +713,10 @@ function renderCards() {
           ? `<img src="${escapeHtml(c.coverUrl)}" alt="" loading="lazy" draggable="false" />`
           : escapeHtml(initial);
         const tagsText = (c.tags || []).map((t) => `#${t}`).join(" ");
-        return `<div class="list-row${selected ? " selected" : ""}" data-id="${escapeHtml(c.id)}" draggable="true" style="--sys-color:${sysColor}">
+        return `<div class="list-row${selected ? " selected" : ""}${c.starred ? " is-starred" : ""}" data-id="${escapeHtml(c.id)}" draggable="true" style="--sys-color:${sysColor}">
           <div class="list-thumb" data-action="select" title="点击勾选">${selected ? "✓" : thumbHtml}</div>
           <div class="list-title-col">
-            <div class="list-title">${c.ripped ? `<span class="pill st-dead" style="margin-right:6px">💀 已撕卡</span>` : ""}${escapeHtml(c.displayName)}</div>
+            <div class="list-title">${c.starred ? `<span class="pill" style="margin-right:6px;background:rgba(229,169,60,0.2);color:#e5a93c;border-color:rgba(229,169,60,0.45)">★ 置顶</span>` : ""}${c.ripped ? `<span class="pill st-dead" style="margin-right:6px">💀 已撕卡</span>` : ""}${escapeHtml(c.displayName)}</div>
             <div class="list-sub">${escapeHtml(sub)}</div>
           </div>
           <div><span class="pill sys">${escapeHtml(c.system)}</span></div>
@@ -857,7 +861,69 @@ function openRenameDialog(cardId) {
 }
 
 /* API Actions */
+function setTopLoading(active) {
+  const bar = document.getElementById("top-loading-bar");
+  if (bar) bar.hidden = !active;
+}
+
+function dismissBootLoader() {
+  const boot = document.getElementById("app-boot-loader");
+  if (boot && !boot.classList.contains("fade-out")) {
+    boot.classList.add("fade-out");
+    setTimeout(() => {
+      boot.hidden = true;
+    }, 360);
+  }
+}
+
+const _mcAchQueue = [];
+let _mcAchBusy = false;
+
+function enqueueMcAchievements(items) {
+  if (!Array.isArray(items) || !items.length) return;
+  for (const it of items) _mcAchQueue.push(it);
+  if (!_mcAchBusy) _drainMcAchQueue();
+}
+
+function _drainMcAchQueue() {
+  if (!_mcAchQueue.length) {
+    _mcAchBusy = false;
+    return;
+  }
+  _mcAchBusy = true;
+  const host = document.getElementById("mc-ach-host");
+  if (!host) {
+    _mcAchQueue.length = 0;
+    _mcAchBusy = false;
+    return;
+  }
+  const ach = _mcAchQueue.shift();
+  const el = document.createElement("div");
+  el.className = "mc-ach-banner";
+  el.innerHTML = `
+    <div class="mc-ach-icon">${escapeHtml(ach.icon || "🏆")}</div>
+    <div class="mc-ach-body">
+      <div class="mc-ach-kicker">成就解锁！</div>
+      <div class="mc-ach-title">${escapeHtml(ach.title || "跑团新成就")}</div>
+      ${ach.desc ? `<div class="mc-ach-desc">${escapeHtml(ach.desc)}</div>` : ""}
+    </div>
+  `;
+  el.addEventListener("click", () => {
+    if (typeof openAchievementsDialog === "function") openAchievementsDialog();
+  });
+  host.appendChild(el);
+  requestAnimationFrame(() => el.classList.add("show"));
+  setTimeout(() => {
+    el.classList.remove("show");
+    setTimeout(() => {
+      el.remove();
+      _drainMcAchQueue();
+    }, 380);
+  }, 4200);
+}
+
 async function loadLibrary(showNotice = false) {
+  setTopLoading(true);
   try {
     const data = await api().get_library();
     state.library = data;
@@ -870,11 +936,7 @@ async function loadLibrary(showNotice = false) {
       showToast(`已刷新，共 ${data.stats.total} 份人物卡 · ${data.stats.rulebook || 0} 本规则书`);
     }
     if (Array.isArray(data.newlyUnlocked) && data.newlyUnlocked.length > 0) {
-      const msg =
-        data.newlyUnlocked.length === 1
-          ? `🏆 解锁成就：${data.newlyUnlocked[0].title}`
-          : `🏆 一次性解锁 ${data.newlyUnlocked.length} 项跑团成就！`;
-      showToast(msg);
+      enqueueMcAchievements(data.newlyUnlocked);
     }
     renderAll();
     if (window.TRPGPlugins && window.TRPGPlugins._emit) {
@@ -882,6 +944,9 @@ async function loadLibrary(showNotice = false) {
     }
   } catch (err) {
     showToast(`读取目录失败：${err}`, true);
+  } finally {
+    setTopLoading(false);
+    dismissBootLoader();
   }
 }
 
@@ -2581,7 +2646,7 @@ function bindEvents() {
     const tag = (e.target && e.target.tagName) || "";
     const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "f" || e.key.toLowerCase() === "k")) {
       e.preventDefault();
       const input = document.getElementById("search-input");
       input.focus();
@@ -2620,12 +2685,59 @@ function bindEvents() {
       }
     }
   });
-  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, Update Check, Dice Roller, Backup, Plugin Manager, and Mobile Drawer events
+  // Bind LAN Share, Smart Drag & Drop Upload, Onboarding, Update Check, Dice Roller, Backup, Plugin Manager, Polish Extras, and Mobile Drawer events
   bindLanAndSmartUpload();
   bindOnboarding();
   bindUpdateChecker();
   bindDiceAndBackup();
   initPluginSystem();
+  bindPolishExtras();
+}
+
+function bindPolishExtras() {
+  // 1.彻底清除封面 (no cover, clean fallback)
+  const removeCoverBtn = document.getElementById("btn-remove-cover");
+  if (removeCoverBtn) {
+    removeCoverBtn.addEventListener("click", async () => {
+      if (!state.activeCardId) return;
+      const res = await api().update_card(state.activeCardId, { customCover: "__none__" });
+      if (res && res.ok) {
+        state.library = res.library;
+        renderAll();
+        openDetailDialog(state.activeCardId);
+        showToast("已清除封面（随时可点「还原默认」恢复）");
+      }
+    });
+  }
+
+  // 2. Preview Minecraft-style achievement popup
+  const prevAchBtn = document.getElementById("btn-preview-mc-ach");
+  if (prevAchBtn) {
+    prevAchBtn.addEventListener("click", () => {
+      const achs = (state.library && state.library.achievements) || [];
+      const unlocked = achs.find((a) => a.unlocked) || {
+        icon: "🎲",
+        title: "初入克苏鲁神话",
+        desc: "创建或收录你的第一张跑团人物卡",
+      };
+      enqueueMcAchievements([unlocked]);
+    });
+  }
+
+  // 3. Back-to-top floating button
+  const scrollEl = document.getElementById("content-scroll");
+  const backTopBtn = document.getElementById("btn-back-top");
+  if (scrollEl && backTopBtn) {
+    scrollEl.addEventListener("scroll", () => {
+      backTopBtn.hidden = scrollEl.scrollTop < 320;
+    });
+    backTopBtn.addEventListener("click", () => {
+      scrollEl.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
+  // Fallback dismiss boot loader in case PIN dialog appears first
+  setTimeout(dismissBootLoader, 3500);
 }
 
 /* ==================== Plugin SDK (window.TRPGPlugins) & Manager ==================== */

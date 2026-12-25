@@ -140,7 +140,9 @@ def scan_library(store: Store) -> dict[str, Any]:
             custom_cover = meta.get("customCover")
 
             cover_url = None
-            if custom_cover:
+            if custom_cover == "__none__":
+                cover_url = None
+            elif custom_cover:
                 if custom_cover.startswith("art:"):
                     cover_url = f"/art/{custom_cover[4:]}"
                 else:
@@ -204,7 +206,7 @@ def scan_library(store: Store) -> dict[str, Any]:
             custom_cover = meta.get("customCover")
 
             cover_url = None
-            if custom_cover:
+            if custom_cover and custom_cover != "__none__":
                 if custom_cover.startswith("art:"):
                     cover_url = f"/art/{custom_cover[4:]}"
                 else:

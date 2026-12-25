@@ -15,6 +15,19 @@
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
+  <!-- Boot Splash Loader -->
+  <div id="app-boot-loader" class="app-boot-loader" aria-label="正在加载">
+    <div class="boot-loader-inner">
+      <img class="boot-dice-icon" src="/icon.png" alt="" />
+      <div class="boot-title">跑团人物卡管理器</div>
+      <div class="boot-bar"><div class="boot-bar-fill"></div></div>
+      <div class="boot-sub">正在整理你的跑团档案馆…</div>
+    </div>
+  </div>
+
+  <!-- Top Slim Loading Progress Bar -->
+  <div id="top-loading-bar" class="top-loading-bar" hidden></div>
+
   <!-- Plugin Dynamic Background Layer (Wallpaper Engine / Custom Themes) -->
   <div id="plugin-bg-layer" class="plugin-bg-layer" hidden aria-hidden="true"></div>
 
@@ -212,7 +225,8 @@
           <button class="btn small ghost" id="btn-emb-cover" title="从这张人物卡文件内部嵌的图片里挑一张">卡内选图</button>
           <button class="btn small ghost" id="btn-art-cover" title="从跑团用图文件夹选图">图库选图</button>
           <button class="btn small ghost" id="btn-pick-cover" title="从电脑任意位置选图">本地选图</button>
-          <button class="btn small ghost" id="btn-clear-cover" title="还原自动提取的默认封面">还原默认</button>
+          <button class="btn small ghost" id="btn-clear-cover" title="还原自动提取的默认立绘">还原默认</button>
+          <button class="btn small ghost" id="btn-remove-cover" style="grid-column:1/-1" title="彻底清空封面，显示干净的纯色规则封面">🚫 清除封面（无图简约）</button>
         </div>
         <div class="file-actions">
           <button class="btn primary full" id="btn-detail-read-log" hidden>🎨 染色阅读 Log</button>
@@ -699,7 +713,7 @@
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.4.1</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.5.0</span>)</button>
         </div>
       </div>
 
@@ -900,7 +914,10 @@
         <h2 id="ach-title">🏆 跑团成就殿堂</h2>
         <span class="mono-sub" id="ach-summary">正在统计…</span>
       </div>
-      <button class="close-btn" data-close-dialog="achievements-dialog" aria-label="关闭">✕</button>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button type="button" class="btn small ghost" id="btn-preview-mc-ach" title="预览成就解锁弹窗动效">✨ 预览弹窗</button>
+        <button class="close-btn" data-close-dialog="achievements-dialog" aria-label="关闭">✕</button>
+      </div>
     </div>
     <div class="ach-body" id="ach-body"></div>
   </dialog>
@@ -1184,6 +1201,12 @@
     </div>
     <div class="modal-pad" id="plugin-modal-body"></div>
   </dialog>
+
+  <!-- Minecraft-style Achievement Unlock Toast Host -->
+  <div class="mc-ach-host" id="mc-ach-host" aria-live="polite"></div>
+
+  <!-- Floating Back-to-Top Button -->
+  <button type="button" class="back-top-btn" id="btn-back-top" hidden title="回到顶部" aria-label="回到顶部">↑</button>
 
   <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
