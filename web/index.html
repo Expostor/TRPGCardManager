@@ -71,6 +71,10 @@
             <span class="nav-name">📜 跑团 Log</span>
             <span class="badge" id="count-log">0</span>
           </button>
+          <button class="nav-item" data-kind="module" id="nav-module">
+            <span class="nav-name">🗺️ 模组库</span>
+            <span class="badge" id="count-module">0</span>
+          </button>
           <button class="nav-item" data-kind="starred">
             <span class="nav-name">我的收藏</span>
             <span class="badge" id="count-starred">0</span>
@@ -291,6 +295,45 @@
             </label>
           </div>
 
+          <div class="form-row" id="field-edit-module" hidden>
+            <div class="form-row two-col" style="margin-bottom:8px">
+              <label>
+                <span>模组游玩状态</span>
+                <select id="edit-mod-status">
+                  <option value="unplayed">📖 未跑 / 备团收藏</option>
+                  <option value="playing">🎲 跑团进行中</option>
+                  <option value="played_pl">✅ 已跑完（PL）</option>
+                  <option value="played_kp">👑 已带过（KP / GM）</option>
+                </select>
+              </label>
+              <label>
+                <span>个人评分</span>
+                <select id="edit-mod-rating">
+                  <option value="0">暂未评分</option>
+                  <option value="5">★★★★★ (5分 · 神作)</option>
+                  <option value="4">★★★★☆ (4分 · 很赞)</option>
+                  <option value="3">★★★☆☆ (3分 · 不错)</option>
+                  <option value="2">★★☆☆☆ (2分 · 一般)</option>
+                  <option value="1">★☆☆☆☆ (1分 · 踩雷)</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row three-col">
+              <label>
+                <span>推荐人数</span>
+                <input type="text" id="edit-mod-players" placeholder="如 2-4人 / 1v1" />
+              </label>
+              <label>
+                <span>预计时长</span>
+                <input type="text" id="edit-mod-duration" placeholder="如 4-6h / 短团" />
+              </label>
+              <label>
+                <span>时代 / 风格</span>
+                <input type="text" id="edit-mod-era" placeholder="如 1920s / 现代日式" />
+              </label>
+            </div>
+          </div>
+
           <div class="form-row" id="field-edit-history">
             <span class="field-label">跑团履历（模组记录）</span>
             <div class="auto-logs-box" id="auto-matched-logs" hidden></div>
@@ -387,6 +430,7 @@
           <button type="button" class="btn ghost" id="btn-import-files">导入人物卡…</button>
           <button type="button" class="btn ghost" id="btn-import-rulebooks">导入规则书…</button>
           <button type="button" class="btn ghost" id="btn-import-logs">📜 导入跑团 Log…</button>
+          <button type="button" class="btn ghost" id="btn-import-modules">🗺️ 导入模组…</button>
         </div>
       </div>
       <div class="modal-footer">
@@ -614,6 +658,21 @@
       </div>
 
       <div class="form-row">
+        <div class="tpl-header-row">
+          <span class="field-label">跑团模组文件夹（支持递归扫描 .pdf / .docx / .zip 等）</span>
+          <label class="toggle-line" style="padding:0">
+            <input type="checkbox" id="set-module-enabled" />
+            <span style="font-size:12px">启用模组库</span>
+          </label>
+        </div>
+        <div class="path-row">
+          <input type="text" id="set-module-dir" readonly />
+          <button type="button" class="btn small ghost" id="btn-pick-mod-dir">更改</button>
+          <button type="button" class="btn small ghost" data-open-dir="moduleDir">打开</button>
+        </div>
+      </div>
+
+      <div class="form-row">
         <span class="field-label">「跑团用图」图库文件夹</span>
         <div class="path-row">
           <input type="text" id="set-art-dir" readonly />
@@ -679,6 +738,7 @@
             <option value="template">空白模板卡</option>
             <option value="rulebook">📚 规则书库</option>
             <option value="log">📜 跑团 Log</option>
+            <option value="module">🗺️ 模组库</option>
             <option value="starred">我的收藏</option>
             <option value="all">全部人物卡文件</option>
           </select>
@@ -713,7 +773,7 @@
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.5.0</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.6.0</span>)</button>
         </div>
       </div>
 

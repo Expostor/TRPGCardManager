@@ -9,6 +9,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "rulebookEnabled": True,
     "logDir": "",
     "logEnabled": True,
+    "moduleDir": "",
+    "moduleEnabled": True,
     "artDir": "",
     "exportDir": "",
     "showBackups": False,
@@ -79,6 +81,7 @@ class Store:
                 "sourceDir": lib_root / "人物卡",
                 "rulebookDir": lib_root / "规则书",
                 "logDir": lib_root / "跑团Log",
+                "moduleDir": lib_root / "跑团模组",
             }
             changed = False
             for key, folder in defaults.items():

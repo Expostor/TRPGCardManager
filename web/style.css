@@ -2704,3 +2704,39 @@ body.batch-mode .card-pin-badge {
   background: var(--accent);
   color: #16130e;
 }
+
+
+/* ==================== Module Library Badges & Form ==================== */
+.form-row.three-col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mod-status-pill {
+  font-weight: 700;
+}
+
+.mod-status-pill.st-unplayed {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.mod-status-pill.st-playing {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+  border-color: rgba(59, 130, 246, 0.42);
+}
+
+.mod-status-pill.st-pl {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  border-color: rgba(34, 197, 94, 0.42);
+}
+
+.mod-status-pill.st-kp {
+  background: rgba(229, 169, 60, 0.22);
+  color: #f6c959;
+  border-color: rgba(229, 169, 60, 0.48);
+}

@@ -95,6 +95,10 @@ def _resolve_card_file(store: Store, card_id: str) -> tuple[Path | None, Path | 
         raw_root = str(store.config.get("logDir", "") or "").strip()
         rel = card_id[5:]
         prefix = "log::"
+    elif card_id.startswith("mod::"):
+        raw_root = str(store.config.get("moduleDir", "") or "").strip()
+        rel = card_id[5:]
+        prefix = "mod::"
     else:
         raw_root = str(store.config.get("sourceDir", "") or "").strip()
         rel = card_id
@@ -619,6 +623,7 @@ def make_http_handler(
                     "cards": str(store.config.get("sourceDir", "") or "").strip(),
                     "rulebooks": str(store.config.get("rulebookDir", "") or "").strip(),
                     "logs": str(store.config.get("logDir", "") or "").strip(),
+                    "modules": str(store.config.get("moduleDir", "") or "").strip(),
                 }
                 imported: list[dict[str, str]] = []
                 errors: list[str] = []
@@ -630,7 +635,7 @@ def make_http_handler(
                         target_key = "cards"
                     dest_str = dir_map[target_key]
                     if not dest_str:
-                        label = {"cards": "人物卡", "rulebooks": "规则书", "logs": "跑团 Log"}[target_key]
+                        label = {"cards": "人物卡", "rulebooks": "规则书", "logs": "跑团 Log", "modules": "跑团模组"}[target_key]
                         errors.append(f"{fname}：尚未在设置中配置{label}目录")
                         continue
                     dest_dir = Path(dest_str)
@@ -821,7 +826,7 @@ class DesktopApi:
                     cfg_obj = json.loads(zf.read("config.json").decode("utf-8"))
                     if isinstance(cfg_obj, dict):
                         # Preserve current machine's existing folder paths if backup paths don't exist here
-                        for dir_key in ("sourceDir", "rulebookDir", "logDir", "artDir", "exportDir"):
+                        for dir_key in ("sourceDir", "rulebookDir", "logDir", "moduleDir", "artDir", "exportDir"):
                             b_dir = str(cfg_obj.get(dir_key) or "").strip()
                             if b_dir and not Path(b_dir).exists():
                                 cfg_obj.pop(dir_key, None)
@@ -855,6 +860,10 @@ class DesktopApi:
             root_dir = Path(self.store.config.get("logDir", "")).resolve()
             rel = card_id[5:]
             prefix = "log::"
+        elif card_id.startswith("mod::"):
+            root_dir = Path(self.store.config.get("moduleDir", "")).resolve()
+            rel = card_id[5:]
+            prefix = "mod::"
         else:
             root_dir = Path(self.store.config.get("sourceDir", "")).resolve()
             rel = card_id
@@ -900,8 +909,24 @@ class DesktopApi:
         return hashlib.md5("\n".join(parts).encode("utf-8")).hexdigest()
 
     def update_card(self, card_id: str, patch: dict[str, Any]) -> dict[str, Any]:
-        allowed = {"system", "kind", "displayName", "tags", "note", "starred", "customCover", "ripped", "history"}
+        allowed = {
+            "system", "kind", "displayName", "tags", "note", "starred", "customCover", "ripped", "history",
+            "playStatus", "players", "duration", "era", "rating",
+        }
         clean = {k: v for k, v in patch.items() if k in allowed}
+        if "playStatus" in clean:
+            st_val = str(clean["playStatus"] or "unplayed").strip()
+            clean["playStatus"] = st_val if st_val in {"unplayed", "playing", "played_pl", "played_kp"} else "unplayed"
+        for str_k in ("players", "duration", "era"):
+            if str_k in clean:
+                sv = str(clean[str_k] or "").strip()
+                clean[str_k] = sv if sv else None
+        if "rating" in clean:
+            try:
+                rv = max(0, min(5, int(clean["rating"] or 0)))
+                clean["rating"] = rv if rv > 0 else None
+            except Exception:
+                clean["rating"] = None
         # Clean tags list
         if "tags" in clean and isinstance(clean["tags"], list):
             seen = set()
@@ -1125,6 +1150,12 @@ class DesktopApi:
             dir_key = "logDir"
             file_types = (
                 "跑团 Log 文件 (*.txt;*.md;*.docx;*.html;*.htm;*.log)",
+                "所有文件 (*.*)",
+            )
+        elif bucket == "modules":
+            dir_key = "moduleDir"
+            file_types = (
+                "跑团模组与剧本 (*.pdf;*.docx;*.doc;*.txt;*.md;*.epub;*.zip;*.rar;*.7z)",
                 "所有文件 (*.*)",
             )
         else:
@@ -1637,7 +1668,7 @@ class DesktopApi:
         return {"ok": True, "profile": cur, "library": scan_library(self.store)}
 
     def pick_directory(self, config_key: str) -> dict[str, Any]:
-        if config_key not in {"sourceDir", "rulebookDir", "logDir", "artDir", "exportDir"}:
+        if config_key not in {"sourceDir", "rulebookDir", "logDir", "moduleDir", "artDir", "exportDir"}:
             return {"ok": False, "error": "不支持的配置项"}
         if not self._window:
             return {"ok": False, "error": "窗口未就绪"}
@@ -1660,9 +1691,9 @@ class DesktopApi:
             cfg = str(self.store.config.get("exportDir") or "").strip()
             target = Path(cfg) if cfg else (APP_DIR / "output")
             target.mkdir(parents=True, exist_ok=True)
-        elif which in {"sourceDir", "rulebookDir", "logDir", "artDir"}:
+        elif which in {"sourceDir", "rulebookDir", "logDir", "moduleDir", "artDir"}:
             target = Path(str(self.store.config.get(which) or ""))
-            if which == "logDir":
+            if which in {"logDir", "moduleDir"}:
                 target.mkdir(parents=True, exist_ok=True)
         else:
             return {"ok": False, "error": "未知目录"}

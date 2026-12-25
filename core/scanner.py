@@ -41,6 +41,7 @@ SYSTEM_RULES: list[tuple[str, tuple[str, ...]]] = [
 
 RULEBOOK_EXTS = {".pdf", ".docx", ".doc", ".xlsx", ".xls", ".txt", ".md", ".epub"}
 LOG_EXTS = {".txt", ".md", ".docx", ".doc", ".html", ".htm", ".log"}
+MODULE_EXTS = {".pdf", ".docx", ".doc", ".txt", ".md", ".epub", ".zip", ".rar", ".7z", ".xlsx", ".xls", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp"}
 
 
 def detect_system(filename: str) -> str:
@@ -315,16 +316,84 @@ def scan_library(store: Store) -> dict[str, Any]:
                 "parsed": parsed_log,
             })
 
-    if cache_dirty or len(store.parse_cache) != before_cache_len:
-        store.save_parse_cache()
+    # Scan TRPG modules / scenarios directory recursively if enabled
+    mod_enabled = bool(store.config.get("moduleEnabled", True))
+    raw_mod = str(store.config.get("moduleDir", "") or "").strip()
+    mod_dir = Path(raw_mod) if raw_mod else None
+    if mod_enabled and mod_dir is not None and mod_dir.exists() and mod_dir.is_dir():
+        for entry in sorted(mod_dir.rglob("*"), key=lambda p: p.as_posix().lower()):
+            if not entry.is_file():
+                continue
+            name = entry.name
+            if is_temp_lock_file(name) or is_backup_file(name):
+                continue
+            ext = entry.suffix.lower()
+            if ext not in MODULE_EXTS:
+                continue
+            rel_posix = entry.relative_to(mod_dir).as_posix()
+            card_id = f"mod::{rel_posix}"
+            parent_rel = entry.parent.relative_to(mod_dir).as_posix() if entry.parent != mod_dir else ""
+            auto_system = detect_system(f"{parent_rel} {name}")
+            st = entry.stat()
+            mtime_iso = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
 
-    # Build ordered system summary
+            meta = store.get_card_meta(card_id)
+            system = meta.get("system") or auto_system
+            display_name = meta.get("displayName") or entry.stem
+            tags = meta.get("tags") or []
+            note = meta.get("note") or ""
+            starred = bool(meta.get("starred", False))
+            custom_cover = meta.get("customCover")
+
+            cover_url = None
+            if custom_cover and custom_cover != "__none__":
+                if custom_cover.startswith("art:"):
+                    cover_url = f"/art/{custom_cover[4:]}"
+                else:
+                    cover_url = f"/custom_covers/{custom_cover}"
+
+            parsed_mod: dict[str, Any] = {}
+            if parent_rel:
+                parsed_mod["folder"] = parent_rel
+
+            cards.append({
+                "id": card_id,
+                "fileName": name,
+                "relPath": rel_posix,
+                "subFolder": parent_rel,
+                "fullPath": str(entry),
+                "source": "modules",
+                "ext": ext.lstrip("."),
+                "size": st.st_size,
+                "mtime": st.st_mtime,
+                "mtimeText": mtime_iso,
+                "isBackup": False,
+                "system": system,
+                "autoSystem": auto_system,
+                "kind": "module",
+                "autoKind": "module",
+                "displayName": display_name,
+                "tags": tags,
+                "note": note,
+                "starred": starred,
+                "ripped": False,
+                "history": [],
+                "playStatus": str(meta.get("playStatus") or "unplayed"),
+                "players": str(meta.get("players") or ""),
+                "duration": str(meta.get("duration") or ""),
+                "era": str(meta.get("era") or ""),
+                "rating": int(meta.get("rating") or 0),
+                "customCover": custom_cover,
+                "coverUrl": cover_url,
+                "parsed": parsed_mod,
+            })
+
     if cache_dirty or len(store.parse_cache) != before_cache_len:
         store.save_parse_cache()
 
     sys_counts: dict[str, int] = {}
     all_tags: dict[str, int] = {}
-    kind_counts = {"character": 0, "template": 0, "other": 0, "rulebook": 0, "log": 0}
+    kind_counts = {"character": 0, "template": 0, "other": 0, "rulebook": 0, "log": 0, "module": 0}
     starred_count = 0
 
     for c in cards:
@@ -351,13 +420,14 @@ def scan_library(store: Store) -> dict[str, Any]:
         "systems": systems,
         "tags": tags_list,
         "stats": {
-            "total": len(cards) - kind_counts["rulebook"] - kind_counts["log"],
+            "total": len(cards) - kind_counts["rulebook"] - kind_counts["log"] - kind_counts["module"],
             "allWithRulebooks": len(cards),
             "character": kind_counts["character"],
             "template": kind_counts["template"],
             "other": kind_counts["other"],
             "rulebook": kind_counts["rulebook"],
             "log": kind_counts["log"],
+            "module": kind_counts["module"],
             "starred": starred_count,
             "backupsHidden": backups_hidden,
         },

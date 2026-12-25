@@ -78,6 +78,15 @@ def classify_upload_file(filename: str, sample_bytes: bytes) -> dict[str, Any]:
     system = detect_system(filename)
     kind, auto_title = detect_kind_and_name(filename, stem)
 
+    # 0. Archive packages or explicit module keywords -> modules
+    module_kws = ("模组", "剧本", "团本", "秘密团", "秘密ho", "kp用", "守秘人用", "scenario", "module")
+    if ext in {".zip", ".rar", ".7z"} or any(kw in low for kw in module_kws):
+        return {
+            "target": "modules",
+            "system": system,
+            "hint": f"识别为跑团模组 · {system}",
+        }
+
     # 1. PDF / EPUB -> rulebooks unless clearly a character sheet
     if ext in RULEBOOK_EXTS:
         if any(kw in low for kw in ("人物卡", "角色卡", "空白卡", "白卡", "调查员", "sheet")) or "——" in stem:

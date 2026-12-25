@@ -24,6 +24,14 @@ const KIND_LABELS = {
   other: "杂项",
   rulebook: "规则书",
   log: "跑团Log",
+  module: "模组",
+};
+
+const MOD_STATUS_META = {
+  unplayed: { label: "📖 未跑", cls: "st-unplayed" },
+  playing: { label: "🎲 跑团中", cls: "st-playing" },
+  played_pl: { label: "✅ 已跑(PL)", cls: "st-pl" },
+  played_kp: { label: "👑 已带(KP)", cls: "st-kp" },
 };
 
 const UI_STATE_KEY = "trpg_ui_state_v1";
@@ -334,7 +342,7 @@ function getFilteredCards() {
     if (state.filterKind === "starred") {
       if (!c.starred) return false;
     } else if (state.filterKind === "all") {
-      if (c.kind === "rulebook" || c.kind === "log") return false;
+      if (c.kind === "rulebook" || c.kind === "log" || c.kind === "module") return false;
     } else {
       if (c.kind !== state.filterKind) return false;
     }
@@ -464,6 +472,10 @@ function renderSidebar() {
   document.getElementById("count-template").textContent = s.template ?? 0;
   document.getElementById("count-rulebook").textContent = s.rulebook ?? 0;
   document.getElementById("count-log").textContent = s.log ?? 0;
+  const modNav = document.getElementById("nav-module");
+  if (modNav) modNav.hidden = cfg.moduleEnabled === false;
+  const modCountEl = document.getElementById("count-module");
+  if (modCountEl) modCountEl.textContent = s.module ?? 0;
   document.getElementById("count-starred").textContent = s.starred ?? 0;
   document.getElementById("count-other").textContent = s.other ?? 0;
   document.getElementById("count-all").textContent = s.total ?? 0;
@@ -668,6 +680,14 @@ function renderCards() {
           .join("");
         const histCount = (c.history || []).length;
         const histHtml = histCount > 0 ? `<span class="pill">📖 ${histCount}团</span>` : "";
+        let modExtraHtml = "";
+        if (c.kind === "module") {
+          const ms = MOD_STATUS_META[c.playStatus || "unplayed"] || MOD_STATUS_META.unplayed;
+          modExtraHtml += `<span class="pill mod-status-pill ${ms.cls}">${ms.label}</span>`;
+          if (c.players) modExtraHtml += `<span class="pill">👥 ${escapeHtml(c.players)}</span>`;
+          if (c.duration) modExtraHtml += `<span class="pill">⏱ ${escapeHtml(c.duration)}</span>`;
+          if (c.rating > 0) modExtraHtml += `<span class="pill" style="color:#f6c959">★${c.rating}</span>`;
+        }
         const ribbonHtml = c.ripped ? `<div class="ripped-ribbon">已 撕 卡 · R.I.P</div>` : "";
         const pinBadgeHtml = c.starred ? `<div class="card-pin-badge">★ 置顶收藏</div>` : "";
 
@@ -689,6 +709,7 @@ function renderCards() {
             <div class="card-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</div>
             <div class="card-pills">
               <span class="pill sys">${escapeHtml(c.system)}</span>
+              ${modExtraHtml}
               ${histHtml}
               <span class="pill">.${escapeHtml(c.ext)}</span>
               ${tagHtml}
@@ -1048,7 +1069,8 @@ function openDetailDialog(cardId) {
   const isChar = card.kind === "character";
   const isLog = card.kind === "log";
   const isRulebook = card.kind === "rulebook";
-  const isCardBucket = !isLog && !isRulebook;
+  const isModule = card.kind === "module";
+  const isCardBucket = !isLog && !isRulebook && !isModule;
 
   document.getElementById("detail-file-meta").innerHTML = `
     <div>格式：.${escapeHtml(card.ext)} · ${formatSize(card.size)}</div>
@@ -1067,12 +1089,23 @@ function openDetailDialog(cardId) {
   document.getElementById("btn-emb-cover").hidden = !canEmb;
   document.getElementById("btn-emb-cover").disabled = !canEmb;
 
-  // Type-specific form sections (no irrelevant fields on Log / Rulebook / Template)
+  // Type-specific form sections (no irrelevant fields on Log / Rulebook / Module / Template)
   document.getElementById("field-edit-kind").hidden = !isCardBucket;
   document.getElementById("field-edit-ripped").hidden = !isChar;
   document.getElementById("field-edit-history").hidden = !isChar;
+  const modField = document.getElementById("field-edit-module");
+  if (modField) {
+    modField.hidden = !isModule;
+    if (isModule) {
+      document.getElementById("edit-mod-status").value = card.playStatus || "unplayed";
+      document.getElementById("edit-mod-rating").value = String(card.rating || 0);
+      document.getElementById("edit-mod-players").value = card.players || "";
+      document.getElementById("edit-mod-duration").value = card.duration || "";
+      document.getElementById("edit-mod-era").value = card.era || "";
+    }
+  }
   document.getElementById("label-edit-starred").textContent =
-    card.kind === "template" ? "设为常用置顶模板" : isRulebook ? "收藏为常用规则书" : isLog ? "收藏这篇跑团 Log" : "收藏为常用角色";
+    card.kind === "template" ? "设为常用置顶模板" : isRulebook ? "收藏为常用规则书" : isLog ? "收藏这篇跑团 Log" : isModule ? "收藏这个跑团模组" : "收藏为常用角色";
 
   // Parsed preview (COC stats / docx info)
   const parsedBox = document.getElementById("detail-parsed-box");
@@ -1815,6 +1848,8 @@ function openSettingsDialog(initialTab = "dirs") {
   document.getElementById("set-rulebook-enabled").checked = cfg.rulebookEnabled !== false;
   document.getElementById("set-log-dir").value = cfg.logDir || "";
   document.getElementById("set-log-enabled").checked = cfg.logEnabled !== false;
+  document.getElementById("set-module-dir").value = cfg.moduleDir || "";
+  document.getElementById("set-module-enabled").checked = cfg.moduleEnabled !== false;
   document.getElementById("set-art-dir").value = cfg.artDir || "";
   document.getElementById("set-export-dir").value = cfg.exportDir || "";
 
@@ -2036,6 +2071,20 @@ function bindEvents() {
       document.getElementById("new-card-dialog").close();
       renderAll();
       showToast(`已导入 ${res.count} 篇跑团 Log`);
+    } else if (!res.cancelled) {
+      showToast(res.error || "导入失败", true);
+    }
+  });
+
+  document.getElementById("btn-import-modules").addEventListener("click", async () => {
+    const res = await api().import_files("modules");
+    if (res.ok) {
+      state.library = res.library;
+      state.filterKind = "module";
+      saveUiState();
+      document.getElementById("new-card-dialog").close();
+      renderAll();
+      showToast(`已导入 ${res.count} 份跑团模组`);
     } else if (!res.cancelled) {
       showToast(res.error || "导入失败", true);
     }
@@ -2314,8 +2363,9 @@ function bindEvents() {
       .filter(Boolean);
 
     const activeCard = state.library.cards.find((c) => c.id === state.activeCardId);
-    const isCardBucket = activeCard && activeCard.source !== "rulebooks" && activeCard.source !== "logs";
+    const isCardBucket = activeCard && activeCard.source !== "rulebooks" && activeCard.source !== "logs" && activeCard.source !== "modules";
     const isChar = activeCard && activeCard.kind === "character";
+    const isModule = activeCard && activeCard.kind === "module";
 
     const patch = {
       displayName: document.getElementById("edit-name").value.trim(),
@@ -2330,6 +2380,13 @@ function bindEvents() {
     if (isChar) {
       patch.ripped = document.getElementById("edit-ripped").checked;
       patch.history = state.draftHistory;
+    }
+    if (isModule) {
+      patch.playStatus = document.getElementById("edit-mod-status").value;
+      patch.rating = Number(document.getElementById("edit-mod-rating").value || 0);
+      patch.players = document.getElementById("edit-mod-players").value.trim();
+      patch.duration = document.getElementById("edit-mod-duration").value.trim();
+      patch.era = document.getElementById("edit-mod-era").value.trim();
     }
     const res = await api().update_card(state.activeCardId, patch);
     if (res.ok) {
@@ -2543,6 +2600,7 @@ function bindEvents() {
   document.getElementById("btn-pick-dir").addEventListener("click", () => pickDirAndSync("sourceDir", "set-source-dir", "已切换人物卡目录"));
   document.getElementById("btn-pick-rb-dir").addEventListener("click", () => pickDirAndSync("rulebookDir", "set-rulebook-dir", "已切换规则书目录"));
   document.getElementById("btn-pick-log-dir").addEventListener("click", () => pickDirAndSync("logDir", "set-log-dir", "已切换跑团 Log 目录"));
+  document.getElementById("btn-pick-mod-dir").addEventListener("click", () => pickDirAndSync("moduleDir", "set-module-dir", "已切换跑团模组目录"));
   document.getElementById("btn-pick-art-dir").addEventListener("click", () => pickDirAndSync("artDir", "set-art-dir", "已切换跑团用图目录"));
   document.getElementById("btn-pick-export-dir").addEventListener("click", () => pickDirAndSync("exportDir", "set-export-dir", "已切换导出目录"));
 
@@ -2566,6 +2624,14 @@ function bindEvents() {
     if (res.ok) {
       state.library = res.library;
       if (!e.target.checked && state.filterKind === "log") state.filterKind = "character";
+      renderAll();
+    }
+  });
+  document.getElementById("set-module-enabled").addEventListener("change", async (e) => {
+    const res = await api().update_config({ moduleEnabled: e.target.checked });
+    if (res.ok) {
+      state.library = res.library;
+      if (!e.target.checked && state.filterKind === "module") state.filterKind = "character";
       renderAll();
     }
   });
@@ -3601,11 +3667,11 @@ function renderSmartUploadQueue() {
     return;
   }
 
-  const counts = { cards: 0, rulebooks: 0, logs: 0 };
+  const counts = { cards: 0, rulebooks: 0, logs: 0, modules: 0 };
   smartUploadQueue.forEach((it) => {
     counts[it.target] = (counts[it.target] || 0) + 1;
   });
-  summaryEl.textContent = `共 ${smartUploadQueue.length} 个文件（人物卡 ${counts.cards} · 规则书 ${counts.rulebooks} · Log ${counts.logs}），可手动调整归属：`;
+  summaryEl.textContent = `共 ${smartUploadQueue.length} 个文件（人物卡 ${counts.cards} · 规则书 ${counts.rulebooks} · Log ${counts.logs} · 模组 ${counts.modules}），可手动调整归属：`;
   confirmBtn.disabled = false;
 
   listEl.innerHTML = smartUploadQueue
@@ -3620,6 +3686,7 @@ function renderSmartUploadQueue() {
           <option value="cards"${it.target === "cards" ? " selected" : ""}>🎭 人物卡</option>
           <option value="rulebooks"${it.target === "rulebooks" ? " selected" : ""}>📚 规则书</option>
           <option value="logs"${it.target === "logs" ? " selected" : ""}>📜 跑团 Log</option>
+          <option value="modules"${it.target === "modules" ? " selected" : ""}>🗺️ 跑团模组</option>
         </select>
         <button type="button" class="btn small ghost" data-smart-remove="${idx}" title="移除">✕</button>
       </div>`

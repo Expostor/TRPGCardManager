@@ -16,6 +16,8 @@ def compute_achievements(
     templates = [c for c in cards if c.get("kind") == "template"]
     rulebooks = [c for c in cards if c.get("kind") == "rulebook"]
     logs = [c for c in cards if c.get("kind") == "log"]
+    modules = [c for c in cards if c.get("kind") == "module"]
+    kp_modules = [c for c in modules if c.get("playStatus") == "played_kp"]
     coc_chars = [c for c in chars if c.get("system") == "COC"]
     grail_chars = [c for c in chars if c.get("system") in {"红心杯", "空想杯", "胜率杯", "其他圣杯战"}]
     ripped_chars = [c for c in chars if c.get("ripped")]
@@ -74,6 +76,8 @@ def compute_achievements(
         ("pl_ready", "PL 名片就绪", "在个人简介中填写你的跑团偏好", "🪪", "经历", 1 if profile_filled else 0, 1),
         ("log_1", "史官初成", "在跑团 Log 库中收录至少 1 篇跑团记录", "📜", "经历", len(logs), 1),
         ("log_10", "卷帙浩繁", "在跑团 Log 库中收录 10 篇跑团记录", "🏛️", "经历", len(logs), 10),
+        ("mod_5", "模组收藏家", "在模组库中收录至少 5 份跑团模组", "🗺️", "书库", len(modules), 5),
+        ("mod_kp_1", "守秘人初体验", "将至少 1 份模目标记为「已带 (KP/GM)」", "👑", "经历", len(kp_modules), 1),
     ]
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
