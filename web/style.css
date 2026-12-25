@@ -2608,11 +2608,22 @@ body.batch-mode .card-pin-badge {
   position: fixed;
   top: 16px;
   right: 16px;
+  left: auto;
+  bottom: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
   z-index: 9998;
   display: flex;
   flex-direction: column;
   gap: 10px;
   pointer-events: none;
+}
+
+.mc-ach-host:not(:popover-open) {
+  display: none;
 }
 
 .mc-ach-banner {

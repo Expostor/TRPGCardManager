@@ -963,7 +963,7 @@ class DesktopApi:
                 clean["history"] = None
 
         self.store.update_card_meta(card_id, clean)
-        return {"ok": True, "library": scan_library(self.store)}
+        return {"ok": True, "library": self.get_library()}
 
     def batch_update_cards(self, card_ids: list[str], patch: dict[str, Any]) -> dict[str, Any]:
         if not card_ids:
@@ -1007,7 +1007,7 @@ class DesktopApi:
                 self.store.meta.pop(cid, None)
             changed += 1
         self.store.save_meta()
-        return {"ok": True, "count": changed, "library": scan_library(self.store)}
+        return {"ok": True, "count": changed, "library": self.get_library()}
 
     def move_cards_to_bucket(self, card_ids: list[str], target_bucket: str) -> dict[str, Any]:
         if not card_ids:
@@ -1158,7 +1158,7 @@ class DesktopApi:
                 copied["displayName"] = f"{copied['displayName']} (副本)"
             self.store.update_card_meta(new_id, copied)
 
-        return {"ok": True, "newId": new_id, "library": scan_library(self.store)}
+        return {"ok": True, "newId": new_id, "library": self.get_library()}
 
     def delete_files(self, card_ids: list[str]) -> dict[str, Any]:
         if not card_ids:
@@ -1192,7 +1192,7 @@ class DesktopApi:
         if cache_dirty:
             self.store.save_parse_cache()
 
-        return {"ok": True, "count": len(targets), "library": scan_library(self.store)}
+        return {"ok": True, "count": len(targets), "library": self.get_library()}
 
     def import_files(self, bucket: str = "cards") -> dict[str, Any]:
         if not self._window:
@@ -1349,7 +1349,7 @@ class DesktopApi:
             return {"ok": False, "error": "仅支持保存文本文件 (.txt/.md)"}
         try:
             target.write_text(content, encoding="utf-8")
-            return {"ok": True, "library": scan_library(self.store)}
+            return {"ok": True, "library": self.get_library()}
         except Exception as e:
             return {"ok": False, "error": f"保存失败：{e}"}
 
@@ -1367,14 +1367,14 @@ class DesktopApi:
             return {"ok": False, "error": f"已存在同名文件：{clean}"}
         try:
             dst.write_text(content, encoding="utf-8")
-            return {"ok": True, "newId": dst.name, "library": scan_library(self.store)}
+            return {"ok": True, "newId": dst.name, "library": self.get_library()}
         except Exception as e:
             return {"ok": False, "error": f"创建失败：{e}"}
 
     def reset_card_meta(self, card_id: str) -> dict[str, Any]:
         self.store.meta.pop(card_id, None)
         self.store.save_meta()
-        return {"ok": True, "library": scan_library(self.store)}
+        return {"ok": True, "library": self.get_library()}
 
     def open_file(self, card_id: str) -> dict[str, Any]:
         _, target, _ = self._resolve_card_path(card_id)
@@ -1456,7 +1456,7 @@ class DesktopApi:
             except Exception:
                 pass
 
-        return {"ok": True, "newId": dst.name, "library": scan_library(self.store)}
+        return {"ok": True, "newId": dst.name, "library": self.get_library()}
 
     def pick_cover_image(self, card_id: str) -> dict[str, Any]:
         if not self._window:
@@ -1500,13 +1500,13 @@ class DesktopApi:
                 img.save(out_path, format="WEBP", quality=86)
 
             self.store.update_card_meta(card_id, {"customCover": out_name})
-            return {"ok": True, "library": scan_library(self.store)}
+            return {"ok": True, "library": self.get_library()}
         except Exception as e:
             return {"ok": False, "error": f"处理封面失败：{e}"}
 
     def clear_cover_image(self, card_id: str) -> dict[str, Any]:
         self.store.update_card_meta(card_id, {"customCover": None})
-        return {"ok": True, "library": scan_library(self.store)}
+        return {"ok": True, "library": self.get_library()}
 
     def list_art_images(self, query: str = "") -> dict[str, Any]:
         art_root = Path(self.store.config.get("artDir", ""))
@@ -1554,7 +1554,7 @@ class DesktopApi:
                 img.thumbnail((640, 640), Image.Resampling.LANCZOS)
                 img.save(out_path, format="WEBP", quality=86)
             self.store.update_card_meta(card_id, {"customCover": out_name})
-            return {"ok": True, "library": scan_library(self.store)}
+            return {"ok": True, "library": self.get_library()}
         except Exception as e:
             return {"ok": False, "error": f"应用封面失败：{e}"}
 
@@ -1629,13 +1629,13 @@ class DesktopApi:
                 img.thumbnail((640, 640), Image.Resampling.LANCZOS)
                 img.save(out_path, format="WEBP", quality=86)
             self.store.update_card_meta(card_id, {"customCover": out_name})
-            return {"ok": True, "library": scan_library(self.store)}
+            return {"ok": True, "library": self.get_library()}
         except Exception as e:
             return {"ok": False, "error": f"设置封面失败：{e}"}
 
     def update_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         self.store.update_config(patch)
-        return {"ok": True, "library": scan_library(self.store)}
+        return {"ok": True, "library": self.get_library()}
 
     def update_profile(self, profile_patch: dict[str, Any]) -> dict[str, Any]:
         cur = dict(self.store.config.get("profile") or {})
@@ -1714,7 +1714,7 @@ class DesktopApi:
             cur = dict(self.store.config.get("profile") or {})
             cur["avatar"] = f"/custom_covers/{out_name}"
             self.store.update_config({"profile": cur})
-            return {"ok": True, "profile": cur, "library": scan_library(self.store)}
+            return {"ok": True, "profile": cur, "library": self.get_library()}
         except Exception as e:
             return {"ok": False, "error": f"设置头像失败：{e}"}
 
@@ -1722,7 +1722,7 @@ class DesktopApi:
         cur = dict(self.store.config.get("profile") or {})
         cur["avatar"] = None
         self.store.update_config({"profile": cur})
-        return {"ok": True, "profile": cur, "library": scan_library(self.store)}
+        return {"ok": True, "profile": cur, "library": self.get_library()}
 
     def pick_directory(self, config_key: str) -> dict[str, Any]:
         if config_key not in {"sourceDir", "rulebookDir", "logDir", "moduleDir", "artDir", "exportDir"}:
@@ -1739,7 +1739,7 @@ class DesktopApi:
             return {"ok": False, "cancelled": True}
         new_dir = str(Path(result[0]))
         self.store.update_config({config_key: new_dir})
-        return {"ok": True, "dir": new_dir, "library": scan_library(self.store)}
+        return {"ok": True, "dir": new_dir, "library": self.get_library()}
 
     def open_directory(self, which: str) -> dict[str, Any]:
         if which == "data":
@@ -1773,7 +1773,7 @@ class DesktopApi:
                         f.unlink()
                     except Exception:
                         pass
-        return {"ok": True, "library": scan_library(self.store)}
+        return {"ok": True, "library": self.get_library()}
 
     def pick_source_dir(self) -> dict[str, Any]:
         return self.pick_directory("sourceDir")
@@ -1786,7 +1786,7 @@ class DesktopApi:
         if clean not in cur:
             cur.append(clean)
             self.store.update_config({"customSystems": cur})
-        return {"ok": True, "library": scan_library(self.store)}
+        return {"ok": True, "library": self.get_library()}
 
 
 def main() -> None:

@@ -837,6 +837,11 @@ function renderCards() {
 }
 
 function renderAll() {
+  if (Array.isArray(state.library?.newlyUnlocked) && state.library.newlyUnlocked.length > 0) {
+    const unlocked = state.library.newlyUnlocked.slice();
+    state.library.newlyUnlocked = [];
+    enqueueMcAchievements(unlocked);
+  }
   renderSidebar();
   renderCards();
 }
@@ -941,16 +946,26 @@ function enqueueMcAchievements(items) {
 }
 
 function _drainMcAchQueue() {
+  const host = document.getElementById("mc-ach-host");
   if (!_mcAchQueue.length) {
     _mcAchBusy = false;
+    if (host && typeof host.hidePopover === "function") {
+      try {
+        host.hidePopover();
+      } catch {}
+    }
     return;
   }
   _mcAchBusy = true;
-  const host = document.getElementById("mc-ach-host");
   if (!host) {
     _mcAchQueue.length = 0;
     _mcAchBusy = false;
     return;
+  }
+  if (typeof host.showPopover === "function") {
+    try {
+      host.showPopover();
+    } catch {}
   }
   const ach = _mcAchQueue.shift();
   const el = document.createElement("div");
@@ -989,9 +1004,6 @@ async function loadLibrary(showNotice = false) {
       showToast(data.error, true);
     } else if (showNotice) {
       showToast(`已刷新，共 ${data.stats.total} 份人物卡 · ${data.stats.rulebook || 0} 本规则书`);
-    }
-    if (Array.isArray(data.newlyUnlocked) && data.newlyUnlocked.length > 0) {
-      enqueueMcAchievements(data.newlyUnlocked);
     }
     renderAll();
     if (window.TRPGPlugins && window.TRPGPlugins._emit) {
@@ -1832,7 +1844,8 @@ function openAchievementsDialog() {
       })
       .join("");
   }
-  document.getElementById("achievements-dialog").showModal();
+  const achDlg = document.getElementById("achievements-dialog");
+  if (achDlg && !achDlg.open) achDlg.showModal();
 }
 
 /* Settings Dialog */
