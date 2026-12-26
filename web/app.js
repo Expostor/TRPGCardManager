@@ -34,6 +34,123 @@ const MOD_STATUS_META = {
   played_kp: { label: "👑 已带(KP)", cls: "st-kp" },
 };
 
+const DEFAULT_COMMON_TAGS = {
+  character: ["常用", "1920s", "现代", "秘密团", "调查向", "战斗向", "社交向", "美强惨", "待续团"],
+  module: ["单人/1v1", "多人团", "短团", "长团", "秘密团", "推理", "探索", "恐怖", "日式", "美式", "高评分"],
+  rulebook: ["核心规则", "扩展/村规", "怪物图鉴", "职业技能", "背景设定", "速查表"],
+  log: ["已完结", "连载中", "高光名场面", "茶番", "刀子", "喜剧", "秘密团"],
+  template: ["主力模板", "自动计算", "美化版", "精简版", "GM工具"],
+};
+
+const TAG_SCOPE_LABELS = {
+  character: "角色卡",
+  module: "模组库",
+  rulebook: "规则书",
+  log: "跑团 Log",
+  template: "模板 / 杂项",
+};
+
+function getTagScope(kind) {
+  if (kind === "module") return "module";
+  if (kind === "rulebook") return "rulebook";
+  if (kind === "log") return "log";
+  if (kind === "template" || kind === "other") return "template";
+  return "character";
+}
+
+function getCommonTagsForScope(scope) {
+  const cfgMap = (state.library.config && state.library.config.commonTags) || {};
+  const list = Array.isArray(cfgMap[scope]) ? cfgMap[scope] : DEFAULT_COMMON_TAGS[scope] || DEFAULT_COMMON_TAGS.character;
+  return Array.from(new Set(list.map((s) => String(s || "").trim()).filter(Boolean)));
+}
+
+async function saveCommonTagsForScope(scope, nextList) {
+  const curMap = { ...DEFAULT_COMMON_TAGS, ...((state.library.config && state.library.config.commonTags) || {}) };
+  curMap[scope] = Array.from(new Set(nextList.map((s) => String(s || "").trim()).filter(Boolean)));
+  const res = await api().update_config({ commonTags: curMap });
+  if (res && res.ok) {
+    state.library = res.library;
+    return true;
+  }
+  return false;
+}
+
+function getDetailSelectedTags() {
+  const picked = Array.from(document.querySelectorAll("#detail-common-tags .pick-chip.active"))
+    .map((b) => b.dataset.tagVal)
+    .filter(Boolean);
+  const rawExtra = (document.getElementById("edit-tags") && document.getElementById("edit-tags").value) || "";
+  const extra = rawExtra
+    .split(/[,，、\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Array.from(new Set([...picked, ...extra]));
+}
+
+function renderDetailTagEditor(kind, currentTags) {
+  const scope = getTagScope(kind);
+  const commonList = getCommonTagsForScope(scope);
+  const commonSet = new Set(commonList);
+  const selectedSet = new Set((currentTags || []).map((t) => String(t || "").trim()).filter(Boolean));
+  const extraTags = Array.from(selectedSet).filter((t) => !commonSet.has(t));
+
+  const labelEl = document.getElementById("detail-common-tags-label");
+  if (labelEl) {
+    labelEl.textContent = `${TAG_SCOPE_LABELS[scope] || "当前"}常用标签（点击开关，右键可移出常用）`;
+  }
+
+  const picker = document.getElementById("detail-common-tags");
+  if (picker) {
+    picker.dataset.scope = scope;
+    picker.innerHTML = commonList
+      .map(
+        (t) => `<button type="button" class="pick-chip${selectedSet.has(t) ? " active" : ""}" data-tag-val="${escapeHtml(t)}" title="左键勾选/取消 · 右键移出常用标签">#${escapeHtml(t)}</button>`
+      )
+      .join("");
+    picker.querySelectorAll(".pick-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        btn.classList.toggle("active");
+      });
+      btn.addEventListener("contextmenu", async (e) => {
+        e.preventDefault();
+        const tagVal = btn.dataset.tagVal;
+        if (!window.confirm(`要将「#${tagVal}」从${TAG_SCOPE_LABELS[scope] || "当前"}常用标签中移出吗？（不会删除已打在卡片上的标签）`)) {
+          return;
+        }
+        const wasSelected = getDetailSelectedTags();
+        const nextCommon = getCommonTagsForScope(scope).filter((x) => x !== tagVal);
+        const ok = await saveCommonTagsForScope(scope, nextCommon);
+        if (ok) {
+          renderDetailTagEditor(scope, wasSelected);
+          renderSidebar();
+          showToast(`已从常用标签移出「#${tagVal}」`);
+        }
+      });
+    });
+  }
+
+  const extraInput = document.getElementById("edit-tags");
+  if (extraInput) {
+    extraInput.value = extraTags.join(", ");
+  }
+}
+
+function renderBatchCommonTags(scope) {
+  const labelEl = document.getElementById("batch-common-tags-label");
+  if (labelEl) {
+    labelEl.textContent = `${TAG_SCOPE_LABELS[scope] || "当前"}常用标签（点击多选）`;
+  }
+  const picker = document.getElementById("batch-common-tags");
+  if (!picker) return;
+  const commonList = getCommonTagsForScope(scope);
+  picker.innerHTML = commonList
+    .map((t) => `<button type="button" class="pick-chip" data-tag-val="${escapeHtml(t)}">#${escapeHtml(t)}</button>`)
+    .join("");
+  picker.querySelectorAll(".pick-chip").forEach((btn) => {
+    btn.addEventListener("click", () => btn.classList.toggle("active"));
+  });
+}
+
 const UI_STATE_KEY = "trpg_ui_state_v1";
 
 const TEXT_EXTS = new Set(["txt", "md", "log", "json"]);
@@ -550,28 +667,75 @@ function renderSidebar() {
     }
   });
 
-  // Tags
-  const tags = state.library.tags || [];
+  // Compute tag counts strictly scoped to current view (never mix module/rulebook/log/character tags)
+  const viewCards = (state.library.cards || []).filter((c) => {
+    if (state.filterKind === "starred") return Boolean(c.starred);
+    if (state.filterKind === "all") return c.kind !== "rulebook" && c.kind !== "log" && c.kind !== "module";
+    return c.kind === state.filterKind;
+  });
+  const tagScope = getTagScope(state.filterKind);
+  const commonList = getCommonTagsForScope(tagScope);
+  const commonSet = new Set(commonList);
+  const viewTagMap = {};
+  viewCards.forEach((c) => {
+    (c.tags || []).forEach((t) => {
+      viewTagMap[t] = (viewTagMap[t] || 0) + 1;
+    });
+  });
+
   const tagSection = document.getElementById("tag-section");
+  const tagLabelEl = document.getElementById("tag-section-label");
   const tagList = document.getElementById("tag-list");
-  if (tags.length === 0) {
-    tagSection.hidden = true;
+  const autoDetails = document.getElementById("auto-tag-details");
+  const autoSummary = document.getElementById("auto-tag-summary");
+  const autoList = document.getElementById("auto-tag-list");
+
+  const scopeTitle = state.filterKind === "starred" ? "我的收藏" : state.filterKind === "all" ? "人物卡" : (TAG_SCOPE_LABELS[tagScope] || "当前");
+  if (tagLabelEl) tagLabelEl.textContent = `常用标签 · ${scopeTitle}`;
+
+  const commonItems = commonList
+    .filter((name) => (viewTagMap[name] || 0) > 0 || state.filterTag === name)
+    .map((name) => ({ name, count: viewTagMap[name] || 0 }));
+  const autoItems = Object.entries(viewTagMap)
+    .filter(([name]) => !commonSet.has(name))
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "zh-Hans-CN"));
+
+  tagSection.hidden = false;
+  if (commonItems.length === 0) {
+    tagList.innerHTML = `<span class="mono-sub" style="font-size:11.5px;padding:2px 2px">暂无已打常用标签</span>`;
   } else {
-    tagSection.hidden = false;
-    tagList.innerHTML = tags
+    tagList.innerHTML = commonItems
       .map(
         (t) => `<button class="tag-chip${state.filterTag === t.name ? " active" : ""}" data-tag="${escapeHtml(t.name)}">#${escapeHtml(t.name)} (${t.count})</button>`
       )
       .join("");
-    tagList.querySelectorAll(".tag-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const name = btn.dataset.tag;
-        state.filterTag = state.filterTag === name ? null : name;
-        saveUiState();
-        renderAll();
-      });
-    });
   }
+
+  if (autoItems.length === 0) {
+    autoDetails.hidden = true;
+    autoList.innerHTML = "";
+  } else {
+    autoDetails.hidden = false;
+    autoSummary.textContent = `自动 / 其他标签 (${autoItems.length})`;
+    if (autoItems.some((t) => t.name === state.filterTag)) {
+      autoDetails.open = true;
+    }
+    autoList.innerHTML = autoItems
+      .map(
+        (t) => `<button class="tag-chip auto-chip${state.filterTag === t.name ? " active" : ""}" data-tag="${escapeHtml(t.name)}">#${escapeHtml(t.name)} (${t.count})</button>`
+      )
+      .join("");
+  }
+
+  tagSection.querySelectorAll(".tag-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const name = btn.dataset.tag;
+      state.filterTag = state.filterTag === name ? null : name;
+      saveUiState();
+      renderAll();
+    });
+  });
 
   // Update datalist & batch system select & context submenu
   const sysNames = (state.library.systems || []).map((x) => x.name);
@@ -1230,7 +1394,7 @@ function openDetailDialog(cardId) {
   document.getElementById("edit-system").value = card.system || "";
   document.getElementById("edit-ripped").checked = Boolean(card.ripped);
   document.getElementById("edit-starred").checked = Boolean(card.starred);
-  document.getElementById("edit-tags").value = (card.tags || []).join(", ");
+  renderDetailTagEditor(card.kind || "character", card.tags || []);
   document.getElementById("edit-note").value = card.note || "";
 
   state.draftHistory = (card.history || []).map((h) => ({ ...h }));
@@ -1919,7 +2083,10 @@ function bindEvents() {
   document.querySelectorAll(".nav-item[data-kind]").forEach((btn) => {
     const kind = btn.dataset.kind;
     btn.addEventListener("click", () => {
-      state.filterKind = kind;
+      if (state.filterKind !== kind) {
+        state.filterKind = kind;
+        state.filterTag = null;
+      }
       saveUiState();
       renderAll();
     });
@@ -2061,21 +2228,75 @@ function bindEvents() {
   document.getElementById("btn-batch-tag").addEventListener("click", () => {
     if (state.selectedIds.size === 0) return;
     document.getElementById("batch-tag-input").value = "";
+    renderBatchCommonTags(getTagScope(state.filterKind));
     document.getElementById("batch-tag-dialog").showModal();
   });
 
   document.getElementById("batch-tag-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const picked = Array.from(document.querySelectorAll("#batch-common-tags .pick-chip.active"))
+      .map((b) => b.dataset.tagVal)
+      .filter(Boolean);
     const raw = document.getElementById("batch-tag-input").value;
-    const tags = raw
+    const extra = raw
       .split(/[,，、\n]/)
       .map((s) => s.trim())
       .filter(Boolean);
-    if (tags.length === 0) return;
+    const tags = Array.from(new Set([...picked, ...extra]));
+    if (tags.length === 0) {
+      showToast("请点选常用标签或输入至少一个标签", true);
+      return;
+    }
     const ids = Array.from(state.selectedIds);
     document.getElementById("batch-tag-dialog").close();
     await runBatchUpdate(ids, { addTags: tags }, `已为 ${ids.length} 项添加标签`);
   });
+
+  const btnAddSidebarCommonTag = document.getElementById("btn-add-common-tag");
+  if (btnAddSidebarCommonTag) {
+    btnAddSidebarCommonTag.addEventListener("click", async () => {
+      const scope = getTagScope(state.filterKind);
+      const label = TAG_SCOPE_LABELS[scope] || "当前分类";
+      const val = window.prompt(`为「${label}」添加常用标签（可用逗号一次添加多个）：`);
+      if (!val || !val.trim()) return;
+      const added = val.split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean);
+      if (!added.length) return;
+      const cur = getCommonTagsForScope(scope);
+      const ok = await saveCommonTagsForScope(scope, [...cur, ...added]);
+      if (ok) {
+        renderAll();
+        showToast(`已添加「${added.join("、")}」到${label}常用标签`);
+      }
+    });
+  }
+
+  const btnDetailAddCommonTag = document.getElementById("btn-detail-add-common-tag");
+  if (btnDetailAddCommonTag) {
+    btnDetailAddCommonTag.addEventListener("click", async () => {
+      const picker = document.getElementById("detail-common-tags");
+      const scope = (picker && picker.dataset.scope) || "character";
+      const label = TAG_SCOPE_LABELS[scope] || "当前分类";
+      const val = window.prompt(`为「${label}」新增常用标签（同时自动勾选到当前条目）：`);
+      if (!val || !val.trim()) return;
+      const added = val.split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean);
+      if (!added.length) return;
+      const curSelected = getDetailSelectedTags();
+      const curCommon = getCommonTagsForScope(scope);
+      const ok = await saveCommonTagsForScope(scope, [...curCommon, ...added]);
+      if (ok) {
+        renderDetailTagEditor(scope, [...curSelected, ...added]);
+        showToast(`已新增${label}常用标签：${added.join("、")}`);
+      }
+    });
+  }
+
+  const editKindSel = document.getElementById("edit-kind");
+  if (editKindSel) {
+    editKindSel.addEventListener("change", () => {
+      const curSelected = getDetailSelectedTags();
+      renderDetailTagEditor(editKindSel.value || "character", curSelected);
+    });
+  }
 
   document.getElementById("btn-clear-filters").addEventListener("click", (e) => {
     if (e.currentTarget.dataset.mode === "add-log") {
@@ -2098,7 +2319,14 @@ function bindEvents() {
   document.getElementById("btn-achievements").addEventListener("click", openAchievementsDialog);
   document.getElementById("btn-stats").addEventListener("click", openStatsDialog);
   document.getElementById("btn-open-dir").addEventListener("click", () => {
-    const k = state.filterKind === "rulebook" ? "rulebookDir" : state.filterKind === "log" ? "logDir" : "sourceDir";
+    const k =
+      state.filterKind === "rulebook"
+        ? "rulebookDir"
+        : state.filterKind === "log"
+          ? "logDir"
+          : state.filterKind === "module"
+            ? "moduleDir"
+            : "sourceDir";
     api().open_directory(k);
   });
   document.getElementById("btn-settings").addEventListener("click", () => openSettingsDialog("dirs"));
@@ -2431,11 +2659,7 @@ function bindEvents() {
     if (!state.activeCardId) return;
     // Auto-commit pending history row if user picked a Log or typed module without clicking "＋ 添加"
     appendPendingHistoryDraft();
-    const rawTags = document.getElementById("edit-tags").value;
-    const tags = rawTags
-      .split(/[,，、\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const tags = getDetailSelectedTags();
 
     const activeCard = state.library.cards.find((c) => c.id === state.activeCardId);
     const isCardBucket = activeCard && activeCard.source !== "rulebooks" && activeCard.source !== "logs" && activeCard.source !== "modules";

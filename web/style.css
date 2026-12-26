@@ -222,6 +222,37 @@ button, input, select, textarea {
   color: var(--accent-strong);
 }
 
+.auto-tag-details {
+  margin-top: 6px;
+  padding: 2px 4px 0;
+}
+.auto-tag-details > summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 3px 4px;
+  user-select: none;
+  list-style: none;
+}
+.auto-tag-details > summary::-webkit-details-marker {
+  display: none;
+}
+.auto-tag-details > summary::before {
+  content: "▸ ";
+  display: inline-block;
+  transition: transform 0.14s ease;
+}
+.auto-tag-details[open] > summary::before {
+  content: "▾ ";
+}
+.auto-tag-details > summary:hover {
+  color: var(--text);
+}
+.tag-chip.auto-chip {
+  font-size: 11.5px;
+  opacity: 0.88;
+}
+
 .sidebar-footer {
   display: grid;
   grid-template-columns: 1fr 1fr;

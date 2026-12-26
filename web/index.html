@@ -98,8 +98,15 @@
         </section>
 
         <section class="nav-group" id="tag-section" hidden>
-          <div class="nav-label">自定义标签</div>
+          <div class="nav-header-row">
+            <span class="nav-label" id="tag-section-label">常用标签</span>
+            <button class="icon-mini-btn" id="btn-add-common-tag" title="为当前分类添加常用标签" aria-label="为当前分类添加常用标签">＋</button>
+          </div>
           <div id="tag-list" class="tag-cloud"></div>
+          <details class="auto-tag-details" id="auto-tag-details" hidden>
+            <summary id="auto-tag-summary">自动 / 其他标签</summary>
+            <div id="auto-tag-list" class="tag-cloud"></div>
+          </details>
         </section>
       </div>
 
@@ -288,10 +295,18 @@
             </label>
           </div>
 
+          <div class="form-row">
+            <div class="tpl-header-row">
+              <span class="field-label" id="detail-common-tags-label">常用标签（点击快速开关，右键可移除常用）</span>
+              <button type="button" class="btn small ghost" id="btn-detail-add-common-tag">＋ 新增常用</button>
+            </div>
+            <div class="chip-picker" id="detail-common-tags"></div>
+          </div>
+
           <div class="form-row two-col">
             <label>
-              <span>自定义标签（用逗号分隔）</span>
-              <input type="text" id="edit-tags" placeholder="例如：1920s, 常用, 美强惨" />
+              <span>自动 / 补充标签（逗号分隔，可留空）</span>
+              <input type="text" id="edit-tags" placeholder="自动导入的标签或临时补充标签…" />
             </label>
             <label class="checkbox-field">
               <span>收藏置顶</span>
@@ -780,7 +795,7 @@
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.6.4</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.7.0</span>)</button>
         </div>
       </div>
 
@@ -884,9 +899,13 @@
     </div>
     <form id="batch-tag-form" class="edit-form modal-pad">
       <div class="form-row">
+        <span class="field-label" id="batch-common-tags-label">常用标签（点击多选）</span>
+        <div class="chip-picker" id="batch-common-tags"></div>
+      </div>
+      <div class="form-row">
         <label>
-          <span>要追加的标签（用逗号分隔，不会覆盖原有标签）</span>
-          <input type="text" id="batch-tag-input" placeholder="例如：已结团, 1920s, 常用" required />
+          <span>补充标签（用逗号分隔，可选，不会覆盖原有标签）</span>
+          <input type="text" id="batch-tag-input" placeholder="也可手动输入其他标签，逗号分隔…" />
         </label>
       </div>
       <div class="modal-footer">

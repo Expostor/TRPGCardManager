@@ -42,6 +42,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "lanPin": "",
     "onboardingDone": False,
     "disabledPlugins": [],
+    "commonTags": {
+        "character": ["常用", "1920s", "现代", "秘密团", "调查向", "战斗向", "社交向", "美强惨", "待续团"],
+        "module": ["单人/1v1", "多人团", "短团", "长团", "秘密团", "推理", "探索", "恐怖", "日式", "美式", "高评分"],
+        "rulebook": ["核心规则", "扩展/村规", "怪物图鉴", "职业技能", "背景设定", "速查表"],
+        "log": ["已完结", "连载中", "高光名场面", "茶番", "刀子", "喜剧", "秘密团"],
+        "template": ["主力模板", "自动计算", "美化版", "精简版", "GM工具"],
+    },
 }
 
 
@@ -65,6 +72,13 @@ class Store:
                 if isinstance(self.config.get("profile"), dict):
                     prof.update(self.config["profile"])
                 self.config["profile"] = prof
+            elif k == "commonTags":
+                ct = {sk: list(sv) for sk, sv in DEFAULT_CONFIG["commonTags"].items()}
+                if isinstance(self.config.get("commonTags"), dict):
+                    for sk, sv in self.config["commonTags"].items():
+                        if isinstance(sv, list):
+                            ct[sk] = [str(x).strip() for x in sv if str(x).strip()]
+                self.config["commonTags"] = ct
             else:
                 self.config.setdefault(k, v)
 
