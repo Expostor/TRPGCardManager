@@ -795,7 +795,7 @@
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.7.0</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.7.1</span>)</button>
         </div>
       </div>
 
@@ -913,6 +913,27 @@
         <button type="submit" class="btn primary">添加标签</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- PNG Export Preview Dialog -->
+  <dialog id="png-preview-dialog" class="modal png-preview-modal" closedby="any" aria-labelledby="png-preview-title">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="png-preview-title">🖼️ 图片导出预览</h2>
+        <span class="mono-sub" id="png-preview-meta">正在渲染…</span>
+      </div>
+      <button class="close-btn" data-close-dialog="png-preview-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="png-preview-stage" id="png-preview-stage">
+      <img id="png-preview-img" alt="导出图片预览" title="点击切换适应窗口 / 原图大小" />
+    </div>
+    <div class="modal-footer png-preview-footer">
+      <span class="mono-sub" id="png-preview-tip">点击图片可切换适应窗口 / 原图缩放</span>
+      <div class="spacer"></div>
+      <button type="button" class="btn ghost" data-close-dialog="png-preview-dialog">取消</button>
+      <button type="button" class="btn ghost" id="btn-png-save-as">📁 另存为…</button>
+      <button type="button" class="btn primary" id="btn-png-confirm-export">💾 确认导出</button>
+    </div>
   </dialog>
 
   <!-- Context Menu -->

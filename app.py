@@ -1094,6 +1094,125 @@ class DesktopApi:
         except Exception as e:
             return {"ok": False, "error": f"导出失败：{e}"}
 
+    def _build_preview_payload(self, png_path: Path) -> dict[str, Any]:
+        raw = png_path.read_bytes()
+        w, h = 0, 0
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                w, h = im.size
+        except Exception:
+            pass
+        b64 = base64.b64encode(raw).decode("ascii")
+        return {
+            "ok": True,
+            "dataUrl": f"data:image/png;base64,{b64}",
+            "previewFile": png_path.name,
+            "suggestedName": png_path.name,
+            "width": w,
+            "height": h,
+            "sizeKB": max(1, round(len(raw) / 1024)),
+        }
+
+    def preview_card_png(self, card_id: str) -> dict[str, Any]:
+        lib = scan_library(self.store)
+        card = next((c for c in lib["cards"] if c["id"] == card_id), None)
+        if not card:
+            return {"ok": False, "error": "找不到该人物卡"}
+
+        cover_file: Path | None = None
+        cover_url = card.get("coverUrl") or ""
+        if cover_url.startswith("/custom_covers/"):
+            cover_file = self.store.data_dir / "custom_covers" / Path(cover_url).name
+        elif cover_url.startswith("/thumbs/"):
+            cover_file = self.store.data_dir / "cache" / "thumbs" / Path(cover_url).name
+
+        preview_dir = self.store.data_dir / "cache" / "export_preview"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        for old in preview_dir.glob("*.png"):
+            try:
+                old.unlink()
+            except Exception:
+                pass
+
+        profile = self.store.config.get("profile") or {}
+        owner_name = str(profile.get("nickname") or "").strip()
+        try:
+            out_path = export_character_card_png(card, cover_file, preview_dir, owner_name=owner_name)
+            return self._build_preview_payload(out_path)
+        except Exception as e:
+            return {"ok": False, "error": f"生成预览失败：{e}"}
+
+    def preview_pl_card_png(self) -> dict[str, Any]:
+        lib = scan_library(self.store)
+        prof = dict(self.store.config.get("profile") or {})
+        av_url = str(prof.get("avatar") or "")
+        av_file = None
+        if av_url.startswith("/custom_covers/"):
+            av_file = self.store.data_dir / "custom_covers" / Path(av_url).name
+        elif (RESOURCE_DIR / "icon.png").exists():
+            av_file = RESOURCE_DIR / "icon.png"
+
+        preview_dir = self.store.data_dir / "cache" / "export_preview"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        for old in preview_dir.glob("*.png"):
+            try:
+                old.unlink()
+            except Exception:
+                pass
+        try:
+            out_path = export_pl_profile_png(prof, lib["stats"], av_file, preview_dir)
+            return self._build_preview_payload(out_path)
+        except Exception as e:
+            return {"ok": False, "error": f"生成名片预览失败：{e}"}
+
+    def confirm_save_preview_png(self, preview_file: str, mode: str = "default") -> dict[str, Any]:
+        preview_dir = (self.store.data_dir / "cache" / "export_preview").resolve()
+        src = (preview_dir / Path(str(preview_file or "")).name).resolve()
+        try:
+            src.relative_to(preview_dir)
+        except ValueError:
+            return {"ok": False, "error": "非法预览文件路径"}
+        if not src.is_file():
+            return {"ok": False, "error": "预览图片已失效，请重新生成"}
+
+        if mode == "save_as":
+            if not self._window:
+                return {"ok": False, "error": "窗口未就绪"}
+            out_dir_cfg = str(self.store.config.get("exportDir") or "").strip()
+            init_dir = str(Path(out_dir_cfg)) if out_dir_cfg else str(APP_DIR / "output")
+            Path(init_dir).mkdir(parents=True, exist_ok=True)
+            picked = self._window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                directory=init_dir,
+                save_filename=src.name,
+                file_types=("PNG 图片 (*.png)",),
+            )
+            if not picked:
+                return {"ok": False, "cancelled": True}
+            target_str = picked[0] if isinstance(picked, (list, tuple)) else str(picked)
+            dst = Path(target_str)
+            if dst.suffix.lower() != ".png":
+                dst = dst.with_suffix(".png")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+        else:
+            out_dir_cfg = str(self.store.config.get("exportDir") or "").strip()
+            out_dir = Path(out_dir_cfg) if out_dir_cfg else (APP_DIR / "output")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            dst = out_dir / src.name
+            idx = 2
+            while dst.exists():
+                dst = out_dir / f"{src.stem} ({idx}){src.suffix}"
+                idx += 1
+            shutil.copy2(src, dst)
+
+        if self.store.config.get("openExportAfter", True):
+            try:
+                subprocess.Popen(["explorer", f"/select,{dst}"])
+            except Exception:
+                pass
+        return {"ok": True, "path": str(dst), "fileName": dst.name}
+
     def rename_file(self, card_id: str, new_stem: str, sync_display_name: bool = True) -> dict[str, Any]:
         root_dir, src, prefix = self._resolve_card_path(card_id)
         if not root_dir or not src:

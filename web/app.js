@@ -1245,7 +1245,37 @@ async function handleToggleRip(cardId) {
   }
 }
 
+let activePreviewFile = "";
+
+async function openPngPreviewModal(title, fetchResPromise) {
+  showToast("正在渲染预览图…");
+  const res = await fetchResPromise;
+  if (!res || !res.ok || !res.dataUrl) {
+    showToast((res && res.error) || "生成预览失败", true);
+    return;
+  }
+  activePreviewFile = res.previewFile || "";
+  const dlg = document.getElementById("png-preview-dialog");
+  const titleEl = document.getElementById("png-preview-title");
+  const metaEl = document.getElementById("png-preview-meta");
+  const stageEl = document.getElementById("png-preview-stage");
+  const imgEl = document.getElementById("png-preview-img");
+  if (titleEl) titleEl.textContent = title;
+  if (metaEl) {
+    const dim = res.width && res.height ? `${res.width} × ${res.height} px` : "";
+    const kb = res.sizeKB ? `${res.sizeKB} KB` : "";
+    metaEl.textContent = [res.suggestedName, dim, kb].filter(Boolean).join(" · ");
+  }
+  if (stageEl) stageEl.classList.remove("zoomed");
+  if (imgEl) imgEl.src = res.dataUrl;
+  if (dlg && !dlg.open) dlg.showModal();
+}
+
 async function handleExportPng(cardId) {
+  if (typeof api().preview_card_png === "function") {
+    await openPngPreviewModal("🖼️ 分享卡导出预览", api().preview_card_png(cardId));
+    return;
+  }
   showToast("正在生成分享卡 PNG…");
   const res = await api().export_card_png(cardId);
   if (res.ok) {
@@ -2865,6 +2895,10 @@ function bindEvents() {
   });
 
   document.getElementById("btn-export-pl-card").addEventListener("click", async () => {
+    if (typeof api().preview_pl_card_png === "function") {
+      await openPngPreviewModal("🖼️ PL 名片导出预览", api().preview_pl_card_png());
+      return;
+    }
     showToast("正在生成 PL 名片 PNG…");
     const res = await api().export_pl_card_png();
     if (res.ok) {
@@ -2873,6 +2907,36 @@ function bindEvents() {
       showToast(res.error || "导出失败", true);
     }
   });
+
+  const pngPreviewImg = document.getElementById("png-preview-img");
+  const pngPreviewStage = document.getElementById("png-preview-stage");
+  if (pngPreviewImg && pngPreviewStage) {
+    pngPreviewImg.addEventListener("click", () => {
+      pngPreviewStage.classList.toggle("zoomed");
+    });
+  }
+
+  async function doConfirmPreviewExport(mode) {
+    if (!activePreviewFile) return;
+    const btnMain = document.getElementById("btn-png-confirm-export");
+    const btnAs = document.getElementById("btn-png-save-as");
+    if (btnMain) btnMain.disabled = true;
+    if (btnAs) btnAs.disabled = true;
+    const res = await api().confirm_save_preview_png(activePreviewFile, mode);
+    if (btnMain) btnMain.disabled = false;
+    if (btnAs) btnAs.disabled = false;
+    if (res && res.ok) {
+      document.getElementById("png-preview-dialog").close();
+      showToast(`已导出图片：${res.fileName}`);
+    } else if (res && !res.cancelled) {
+      showToast(res.error || "导出失败", true);
+    }
+  }
+
+  const btnPngConfirm = document.getElementById("btn-png-confirm-export");
+  if (btnPngConfirm) btnPngConfirm.addEventListener("click", () => doConfirmPreviewExport("default"));
+  const btnPngSaveAs = document.getElementById("btn-png-save-as");
+  if (btnPngSaveAs) btnPngSaveAs.addEventListener("click", () => doConfirmPreviewExport("save_as"));
 
   document.getElementById("btn-pick-avatar").addEventListener("click", async () => {
     const res = await api().pick_avatar_image();
