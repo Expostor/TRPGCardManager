@@ -2035,20 +2035,20 @@ class DesktopApi:
             return {"ok": False, "error": "至少需要选择 1 张要合并的副卡"}
 
         # Ensure primary itself is not marked mergedInto anything
-        p_meta = dict(self.store.metadata.get(primary_id, {}))
+        p_meta = dict(self.store.meta.get(primary_id, {}))
         p_meta.pop("mergedInto", None)
         p_tags = list(p_meta.get("tags") or [])
 
         merged_count = 0
         for cid in clean_children:
-            c_meta = dict(self.store.metadata.get(cid, {}))
+            c_meta = dict(self.store.meta.get(cid, {}))
             for t in c_meta.get("tags") or []:
                 if t and t not in p_tags:
                     p_tags.append(t)
             if not p_meta.get("customCover") and c_meta.get("customCover"):
                 p_meta["customCover"] = c_meta["customCover"]
             # Re-parent any existing sub-variants of cid to primary_id
-            for oid, ometa in list(self.store.metadata.items()):
+            for oid, ometa in list(self.store.meta.items()):
                 if ometa.get("mergedInto") == cid:
                     self.store.update_card_meta(oid, {"mergedInto": primary_id})
             self.store.update_card_meta(cid, {"mergedInto": primary_id})
@@ -2056,22 +2056,22 @@ class DesktopApi:
 
         if p_tags:
             p_meta["tags"] = p_tags
-        self.store.metadata[primary_id] = p_meta
-        self.store.save_metadata()
+        self.store.meta[primary_id] = p_meta
+        self.store.save_meta()
         return {"ok": True, "mergedCount": merged_count, "library": self.get_library()}
 
     def unmerge_card(self, child_id: str) -> dict[str, Any]:
         child_id = str(child_id or "").strip()
         if not child_id:
             return {"ok": False, "error": "缺少卡片 ID"}
-        meta = dict(self.store.metadata.get(child_id, {}))
+        meta = dict(self.store.meta.get(child_id, {}))
         if "mergedInto" in meta:
             meta.pop("mergedInto", None)
             if meta:
-                self.store.metadata[child_id] = meta
+                self.store.meta[child_id] = meta
             else:
-                self.store.metadata.pop(child_id, None)
-            self.store.save_metadata()
+                self.store.meta.pop(child_id, None)
+            self.store.save_meta()
         return {"ok": True, "library": self.get_library()}
 
     def set_primary_variant(self, current_primary_id: str, new_primary_id: str) -> dict[str, Any]:
@@ -2079,22 +2079,22 @@ class DesktopApi:
         new_id = str(new_primary_id or "").strip()
         if not old_id or not new_id or old_id == new_id:
             return {"ok": False, "error": "参数无效"}
-        old_meta = dict(self.store.metadata.get(old_id, {}))
-        new_meta = dict(self.store.metadata.get(new_id, {}))
+        old_meta = dict(self.store.meta.get(old_id, {}))
+        new_meta = dict(self.store.meta.get(new_id, {}))
         new_meta.pop("mergedInto", None)
         # Preserve shared card metadata (displayName/tags/note/starred/ripped/history/customCover) on the new primary
         for k in ("displayName", "system", "tags", "note", "starred", "ripped", "history", "customCover"):
             if old_meta.get(k) and not new_meta.get(k):
                 new_meta[k] = old_meta[k]
-        self.store.metadata[new_id] = new_meta
+        self.store.meta[new_id] = new_meta
         # Re-point all variants + old primary to new_id
-        for oid, ometa in list(self.store.metadata.items()):
+        for oid, ometa in list(self.store.meta.items()):
             if oid != new_id and ometa.get("mergedInto") == old_id:
                 ometa["mergedInto"] = new_id
-                self.store.metadata[oid] = ometa
+                self.store.meta[oid] = ometa
         old_meta["mergedInto"] = new_id
-        self.store.metadata[old_id] = old_meta
-        self.store.save_metadata()
+        self.store.meta[old_id] = old_meta
+        self.store.save_meta()
         return {"ok": True, "newPrimaryId": new_id, "library": self.get_library()}
 
 

@@ -396,10 +396,10 @@ def scan_library(store: Store) -> dict[str, Any]:
     merged_children: dict[str, list[dict[str, Any]]] = {}
     folded_ids: set[str] = set()
     for c in cards:
-        meta = store.metadata.get(c["id"], {})
+        meta = store.meta.get(c["id"], {})
         target_id = str(meta.get("mergedInto") or "").strip()
         if target_id and target_id != c["id"] and target_id in card_by_id:
-            t_parent = str(store.metadata.get(target_id, {}).get("mergedInto") or "").strip()
+            t_parent = str(store.meta.get(target_id, {}).get("mergedInto") or "").strip()
             if t_parent and t_parent in card_by_id and t_parent != c["id"]:
                 target_id = t_parent
             merged_children.setdefault(target_id, []).append(c)
