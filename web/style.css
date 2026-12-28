@@ -293,17 +293,19 @@ button, input, select, textarea {
 
 /* Duplicate Finder Modal */
 .dup-body {
+  display: block;
   max-height: 58vh;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
 }
 .dup-group {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface-subtle);
   overflow: hidden;
+  margin-bottom: 12px;
+}
+.dup-group:last-child {
+  margin-bottom: 0;
 }
 .dup-group-head {
   padding: 8px 12px;
