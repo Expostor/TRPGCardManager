@@ -353,6 +353,59 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 
+/* Multi-format Merged Card Variants */
+.pill.multi-ext {
+  background: var(--accent-bg);
+  color: var(--accent-strong);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.variants-box {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: var(--accent-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.variants-box[hidden] {
+  display: none;
+}
+.variants-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-strong);
+}
+.variant-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.variant-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.variant-ext-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
 .sidebar-footer {
   display: grid;
   grid-template-columns: 1fr 1fr;

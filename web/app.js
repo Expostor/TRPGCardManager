@@ -521,7 +521,10 @@ function getFilteredCards() {
     }
     if (state.filterSystem && c.system !== state.filterSystem) return false;
     if (state.filterTag && !(c.tags || []).includes(state.filterTag)) return false;
-    if (state.filterExt !== "all" && c.ext !== state.filterExt) return false;
+    if (state.filterExt !== "all") {
+      const exts = c.allExts && c.allExts.length ? c.allExts : [c.ext];
+      if (!exts.includes(state.filterExt)) return false;
+    }
     if (state.filterRipped === "ripped" && !c.ripped) return false;
     if (state.filterRipped === "alive" && c.ripped) return false;
     if (q) {
@@ -938,7 +941,11 @@ function renderCards() {
               <span class="pill sys">${escapeHtml(c.system)}</span>
               ${modExtraHtml}
               ${histHtml}
-              <span class="pill">.${escapeHtml(c.ext)}</span>
+              ${
+                c.variants && c.variants.length
+                  ? `<span class="pill multi-ext" title="已合并 ${c.variants.length + 1} 个文件版本">📑 ${(c.allExts || [c.ext]).map((e) => `.${escapeHtml(e)}`).join(" + ")}</span>`
+                  : `<span class="pill">.${escapeHtml(c.ext)}</span>`
+              }
               ${tagHtml}
             </div>
             <div class="card-footer-meta">
@@ -1063,6 +1070,66 @@ function openContextMenu(x, y, cardId) {
   const card = state.library.cards.find((c) => c.id === cardId);
   if (!card) return;
   state.contextTargetId = cardId;
+
+  const variantsBox = document.getElementById("detail-variants-box");
+  if (variantsBox) {
+    const vars = card.variants || [];
+    if (vars.length === 0) {
+      variantsBox.hidden = true;
+      variantsBox.innerHTML = "";
+    } else {
+      variantsBox.hidden = false;
+      variantsBox.innerHTML = `
+        <div class="variants-title">📎 同卡多格式版本（共 ${vars.length + 1} 份文件，均保留在磁盘）</div>
+        <div class="variant-row">
+          <span class="variant-ext-pill">.${escapeHtml(card.ext)}</span>
+          <span class="variant-name" title="${escapeHtml(card.fileName)}">${escapeHtml(card.fileName)}</span>
+          <span class="dup-keep-badge">主卡</span>
+          <button type="button" class="btn small ghost" data-var-open="${escapeHtml(card.id)}">打开</button>
+        </div>
+        ${vars
+          .map(
+            (v) => `<div class="variant-row">
+              <span class="variant-ext-pill">.${escapeHtml(v.ext)}</span>
+              <span class="variant-name" title="${escapeHtml(v.fileName)}">${escapeHtml(v.fileName)}</span>
+              <button type="button" class="btn small ghost" data-var-open="${escapeHtml(v.id)}">打开</button>
+              <button type="button" class="btn small ghost" data-var-primary="${escapeHtml(v.id)}">设为主卡</button>
+              <button type="button" class="btn small ghost" data-var-unmerge="${escapeHtml(v.id)}">拆分</button>
+            </div>`
+          )
+          .join("")}
+      `;
+      variantsBox.querySelectorAll("[data-var-open]").forEach((b) => {
+        b.addEventListener("click", () => handleOpenFile(b.dataset.varOpen));
+      });
+      variantsBox.querySelectorAll("[data-var-primary]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const r = await api().set_primary_variant(card.id, b.dataset.varPrimary);
+          if (r && r.ok) {
+            state.library = r.library;
+            renderAll();
+            showToast("已切换主卡格式");
+            openDetailDialog(r.newPrimaryId);
+          } else {
+            showToast((r && r.error) || "切换失败", true);
+          }
+        });
+      });
+      variantsBox.querySelectorAll("[data-var-unmerge]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const r = await api().unmerge_card(b.dataset.varUnmerge);
+          if (r && r.ok) {
+            state.library = r.library;
+            renderAll();
+            showToast("已拆分回独立卡片");
+            openDetailDialog(card.id);
+          } else {
+            showToast((r && r.error) || "拆分失败", true);
+          }
+        });
+      });
+    }
+  }
 
   const isChar = card.kind === "character";
   const isLog = card.kind === "log";
@@ -1345,6 +1412,66 @@ function openDetailDialog(cardId) {
     img.hidden = true;
     ph.hidden = false;
     document.getElementById("detail-cover-sys").textContent = card.system;
+  }
+
+  const variantsBox = document.getElementById("detail-variants-box");
+  if (variantsBox) {
+    const vars = card.variants || [];
+    if (vars.length === 0) {
+      variantsBox.hidden = true;
+      variantsBox.innerHTML = "";
+    } else {
+      variantsBox.hidden = false;
+      variantsBox.innerHTML = `
+        <div class="variants-title">📎 同卡多格式版本（共 ${vars.length + 1} 份文件，均保留在磁盘）</div>
+        <div class="variant-row">
+          <span class="variant-ext-pill">.${escapeHtml(card.ext)}</span>
+          <span class="variant-name" title="${escapeHtml(card.fileName)}">${escapeHtml(card.fileName)}</span>
+          <span class="dup-keep-badge">主卡</span>
+          <button type="button" class="btn small ghost" data-var-open="${escapeHtml(card.id)}">打开</button>
+        </div>
+        ${vars
+          .map(
+            (v) => `<div class="variant-row">
+              <span class="variant-ext-pill">.${escapeHtml(v.ext)}</span>
+              <span class="variant-name" title="${escapeHtml(v.fileName)}">${escapeHtml(v.fileName)}</span>
+              <button type="button" class="btn small ghost" data-var-open="${escapeHtml(v.id)}">打开</button>
+              <button type="button" class="btn small ghost" data-var-primary="${escapeHtml(v.id)}">设为主卡</button>
+              <button type="button" class="btn small ghost" data-var-unmerge="${escapeHtml(v.id)}">拆分</button>
+            </div>`
+          )
+          .join("")}
+      `;
+      variantsBox.querySelectorAll("[data-var-open]").forEach((b) => {
+        b.addEventListener("click", () => handleOpenFile(b.dataset.varOpen));
+      });
+      variantsBox.querySelectorAll("[data-var-primary]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const r = await api().set_primary_variant(card.id, b.dataset.varPrimary);
+          if (r && r.ok) {
+            state.library = r.library;
+            renderAll();
+            showToast("已切换主卡格式");
+            openDetailDialog(r.newPrimaryId);
+          } else {
+            showToast((r && r.error) || "切换失败", true);
+          }
+        });
+      });
+      variantsBox.querySelectorAll("[data-var-unmerge]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const r = await api().unmerge_card(b.dataset.varUnmerge);
+          if (r && r.ok) {
+            state.library = r.library;
+            renderAll();
+            showToast("已拆分回独立卡片");
+            openDetailDialog(card.id);
+          } else {
+            showToast((r && r.error) || "拆分失败", true);
+          }
+        });
+      });
+    }
   }
 
   const isChar = card.kind === "character";
@@ -2303,6 +2430,35 @@ function bindEvents() {
     document.getElementById("batch-tag-dialog").showModal();
   });
 
+  const btnBatchMerge = document.getElementById("btn-batch-merge");
+  if (btnBatchMerge) {
+    btnBatchMerge.addEventListener("click", async () => {
+      const ids = Array.from(state.selectedIds);
+      if (ids.length < 2) {
+        showToast("请至少勾选 2 张卡再合并为同卡", true);
+        return;
+      }
+      const selectedCards = ids
+        .map((id) => state.library.cards.find((c) => c.id === id))
+        .filter(Boolean)
+        .sort((a, b) => (b.starred ? 1 : 0) - (a.starred ? 1 : 0) || (b.mtime || 0) - (a.mtime || 0));
+      const primary = selectedCards[0];
+      const children = selectedCards.slice(1).map((c) => c.id);
+      if (!window.confirm(`确定将选中的 ${selectedCards.length} 份文件合并为同一张卡（以「${primary.fileName}」为主卡，磁盘文件均保留）？`)) {
+        return;
+      }
+      const res = await api().merge_cards(primary.id, children);
+      if (res && res.ok) {
+        state.library = res.library;
+        state.selectedIds.clear();
+        renderAll();
+        showToast(`已将 ${selectedCards.length} 份文件合并为同一张卡`);
+      } else {
+        showToast((res && res.error) || "合并失败", true);
+      }
+    });
+  }
+
   document.getElementById("batch-tag-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const picked = Array.from(document.querySelectorAll("#batch-common-tags .pick-chip.active"))
@@ -2429,7 +2585,14 @@ function bindEvents() {
         (g) => `<div class="dup-group">
           <div class="dup-group-head">
             <span>${escapeHtml(g.label)}</span>
-            <span class="mono-sub">${g.items.length} 份</span>
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="mono-sub">${g.items.length} 份</span>
+              ${
+                dupTab === "similar"
+                  ? `<button type="button" class="btn small primary" data-dup-merge="${escapeHtml(g.key)}" title="保留所有磁盘文件，合并收纳为同一张多格式卡片">🔗 合并为一张卡</button>`
+                  : ""
+              }
+            </div>
           </div>
           ${g.items
             .map((it) => {
@@ -2460,6 +2623,25 @@ function bindEvents() {
     });
     body.querySelectorAll("[data-dup-open]").forEach((btn) => {
       btn.addEventListener("click", () => handleOpenFile(btn.dataset.dupOpen));
+    });
+    body.querySelectorAll("[data-dup-merge]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const g = (dupData.similarGroups || []).find((x) => x.key === btn.dataset.dupMerge);
+        if (!g || g.items.length < 2) return;
+        const primary = g.items.find((x) => x.recommended) || g.items[0];
+        const children = g.items.filter((x) => x.id !== primary.id).map((x) => x.id);
+        btn.disabled = true;
+        const res = await api().merge_cards(primary.id, children);
+        btn.disabled = false;
+        if (res && res.ok) {
+          state.library = res.library;
+          renderAll();
+          showToast(`已将「${g.label}」的 ${g.items.length} 份文件合并为一张卡`);
+          await openDuplicatesDialog();
+        } else {
+          showToast((res && res.error) || "合并失败", true);
+        }
+      });
     });
     updateDupDeleteBtn();
   }

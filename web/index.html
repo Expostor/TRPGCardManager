@@ -210,6 +210,7 @@
             <option value="cards">🎭 移至人物卡</option>
           </select>
           <button class="btn small ghost" id="btn-batch-tag">＋ 加标签</button>
+          <button class="btn small ghost" id="btn-batch-merge" title="将所选的多格式/多版本文件合并为同一张卡">🔗 合并为同卡</button>
           <button class="btn small ghost" id="btn-batch-star">★ 收藏</button>
           <button class="btn small ghost" id="btn-batch-unstar">☆ 取消收藏</button>
           <button class="btn small ghost" id="btn-batch-rip">💀 标为撕卡</button>
@@ -262,6 +263,7 @@
       </div>
 
       <div class="detail-right">
+        <div class="variants-box" id="detail-variants-box" hidden></div>
         <div class="parsed-box" id="detail-parsed-box" hidden></div>
 
         <form id="detail-form" class="edit-form">
@@ -795,7 +797,7 @@
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.8.1</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.9.0</span>)</button>
         </div>
       </div>
 
