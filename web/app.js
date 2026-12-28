@@ -35,11 +35,15 @@ const MOD_STATUS_META = {
 };
 
 const DEFAULT_COMMON_TAGS = {
-  character: ["常用", "1920s", "现代", "秘密团", "调查向", "战斗向", "社交向", "美强惨", "待续团"],
+  character: ["常用", "待续团", "美强惨", "搞笑役"],
+  "character::COC": ["常用", "1920s", "现代", "秘密团", "调查向", "战斗向", "社交向", "美强惨", "待续团"],
+  "character::红心杯": ["从者", "御主", "一审", "二审", "终版", "高难", "常用"],
+  "character::DND / PF": ["前排", "施法者", "辅助", "潜行", "跑团中", "常用"],
   module: ["单人/1v1", "多人团", "短团", "长团", "秘密团", "推理", "探索", "恐怖", "日式", "美式", "高评分"],
   rulebook: ["核心规则", "扩展/村规", "怪物图鉴", "职业技能", "背景设定", "速查表"],
   log: ["已完结", "连载中", "高光名场面", "茶番", "刀子", "喜剧", "秘密团"],
-  template: ["主力模板", "自动计算", "美化版", "精简版", "GM工具"],
+  template: ["主力模板", "自动计算", "美化版", "精简版"],
+  other: ["GM工具", "速查表", "杂项"],
 };
 
 const TAG_SCOPE_LABELS = {
@@ -47,20 +51,40 @@ const TAG_SCOPE_LABELS = {
   module: "模组库",
   rulebook: "规则书",
   log: "跑团 Log",
-  template: "模板 / 杂项",
+  template: "空白模板",
+  other: "GM表 / 杂项",
 };
 
-function getTagScope(kind) {
+function getTagScope(kind, systemName = "") {
   if (kind === "module") return "module";
   if (kind === "rulebook") return "rulebook";
   if (kind === "log") return "log";
-  if (kind === "template" || kind === "other") return "template";
+  if (kind === "template") return "template";
+  if (kind === "other") return "other";
+  const sys = String(systemName || "").trim();
+  if (sys && sys !== "其他规则") return `character::${sys}`;
   return "character";
+}
+
+function getTagScopeLabel(scope) {
+  if (scope.startsWith("character::")) {
+    return `${scope.slice("character::".length)} 角色卡`;
+  }
+  return TAG_SCOPE_LABELS[scope] || "当前";
 }
 
 function getCommonTagsForScope(scope) {
   const cfgMap = (state.library.config && state.library.config.commonTags) || {};
-  const list = Array.isArray(cfgMap[scope]) ? cfgMap[scope] : DEFAULT_COMMON_TAGS[scope] || DEFAULT_COMMON_TAGS.character;
+  let list = cfgMap[scope];
+  if (!Array.isArray(list)) {
+    if (Array.isArray(DEFAULT_COMMON_TAGS[scope])) {
+      list = DEFAULT_COMMON_TAGS[scope];
+    } else if (scope.startsWith("character::")) {
+      list = DEFAULT_COMMON_TAGS.character;
+    } else {
+      list = DEFAULT_COMMON_TAGS.character;
+    }
+  }
   return Array.from(new Set(list.map((s) => String(s || "").trim()).filter(Boolean)));
 }
 
@@ -87,8 +111,9 @@ function getDetailSelectedTags() {
   return Array.from(new Set([...picked, ...extra]));
 }
 
-function renderDetailTagEditor(kind, currentTags) {
-  const scope = getTagScope(kind);
+function renderDetailTagEditor(kind, currentTags, systemName = "") {
+  const scope = getTagScope(kind, systemName);
+  const scopeLabel = getTagScopeLabel(scope);
   const commonList = getCommonTagsForScope(scope);
   const commonSet = new Set(commonList);
   const selectedSet = new Set((currentTags || []).map((t) => String(t || "").trim()).filter(Boolean));
@@ -96,7 +121,7 @@ function renderDetailTagEditor(kind, currentTags) {
 
   const labelEl = document.getElementById("detail-common-tags-label");
   if (labelEl) {
-    labelEl.textContent = `${TAG_SCOPE_LABELS[scope] || "当前"}常用标签（点击开关，右键可移出常用）`;
+    labelEl.textContent = `${scopeLabel}常用标签（点击开关，右键可移出常用）`;
   }
 
   const picker = document.getElementById("detail-common-tags");
@@ -114,14 +139,14 @@ function renderDetailTagEditor(kind, currentTags) {
       btn.addEventListener("contextmenu", async (e) => {
         e.preventDefault();
         const tagVal = btn.dataset.tagVal;
-        if (!window.confirm(`要将「#${tagVal}」从${TAG_SCOPE_LABELS[scope] || "当前"}常用标签中移出吗？（不会删除已打在卡片上的标签）`)) {
+        if (!window.confirm(`要将「#${tagVal}」从${scopeLabel}常用标签中移出吗？（不会删除已打在卡片上的标签）`)) {
           return;
         }
         const wasSelected = getDetailSelectedTags();
         const nextCommon = getCommonTagsForScope(scope).filter((x) => x !== tagVal);
         const ok = await saveCommonTagsForScope(scope, nextCommon);
         if (ok) {
-          renderDetailTagEditor(scope, wasSelected);
+          renderDetailTagEditor(kind, wasSelected, systemName);
           renderSidebar();
           showToast(`已从常用标签移出「#${tagVal}」`);
         }
@@ -138,7 +163,7 @@ function renderDetailTagEditor(kind, currentTags) {
 function renderBatchCommonTags(scope) {
   const labelEl = document.getElementById("batch-common-tags-label");
   if (labelEl) {
-    labelEl.textContent = `${TAG_SCOPE_LABELS[scope] || "当前"}常用标签（点击多选）`;
+    labelEl.textContent = `${getTagScopeLabel(scope)}常用标签（点击多选）`;
   }
   const picker = document.getElementById("batch-common-tags");
   if (!picker) return;
@@ -149,6 +174,18 @@ function renderBatchCommonTags(scope) {
   picker.querySelectorAll(".pick-chip").forEach((btn) => {
     btn.addEventListener("click", () => btn.classList.toggle("active"));
   });
+}
+
+function populateSystemSelect(selEl, selectedVal = "", includeEmpty = false) {
+  if (!selEl) return;
+  const sysNames = (state.library.systems || []).map((x) => x.name);
+  const cur = String(selectedVal || "").trim();
+  const list = Array.from(new Set(cur && !sysNames.includes(cur) ? [cur, ...sysNames] : sysNames));
+  selEl.innerHTML =
+    (includeEmpty ? `<option value="">（自动 / 未指定）</option>` : "") +
+    list.map((n) => `<option value="${escapeHtml(n)}"${n === cur ? " selected" : ""}>${escapeHtml(n)}</option>`).join("") +
+    `<option value="__custom_sys__">✏️ 自定义新规则…</option>`;
+  selEl.dataset.prevVal = cur;
 }
 
 const UI_STATE_KEY = "trpg_ui_state_v1";
@@ -667,13 +704,14 @@ function renderSidebar() {
     }
   });
 
-  // Compute tag counts strictly scoped to current view (never mix module/rulebook/log/character tags)
+  // Compute tag counts strictly scoped to current view + active rule system
   const viewCards = (state.library.cards || []).filter((c) => {
+    if (state.filterSystem && c.system !== state.filterSystem) return false;
     if (state.filterKind === "starred") return Boolean(c.starred);
     if (state.filterKind === "all") return c.kind !== "rulebook" && c.kind !== "log" && c.kind !== "module";
     return c.kind === state.filterKind;
   });
-  const tagScope = getTagScope(state.filterKind);
+  const tagScope = getTagScope(state.filterKind, state.filterSystem || "");
   const commonList = getCommonTagsForScope(tagScope);
   const commonSet = new Set(commonList);
   const viewTagMap = {};
@@ -690,7 +728,12 @@ function renderSidebar() {
   const autoSummary = document.getElementById("auto-tag-summary");
   const autoList = document.getElementById("auto-tag-list");
 
-  const scopeTitle = state.filterKind === "starred" ? "我的收藏" : state.filterKind === "all" ? "人物卡" : (TAG_SCOPE_LABELS[tagScope] || "当前");
+  const scopeTitle =
+    state.filterKind === "starred"
+      ? "我的收藏"
+      : state.filterKind === "all" && !state.filterSystem
+        ? "人物卡"
+        : getTagScopeLabel(tagScope);
   if (tagLabelEl) tagLabelEl.textContent = `常用标签 · ${scopeTitle}`;
 
   const commonItems = commonList
@@ -737,11 +780,9 @@ function renderSidebar() {
     });
   });
 
-  // Update datalist & batch system select & context submenu
+  // Update system selects, batch system select & context submenu
   const sysNames = (state.library.systems || []).map((x) => x.name);
-  document.getElementById("systems-datalist").innerHTML = sysNames
-    .map((n) => `<option value="${escapeHtml(n)}"></option>`)
-    .join("");
+  populateSystemSelect(document.getElementById("new-log-system"), "", true);
 
   const batchSysSel = document.getElementById("batch-system-select");
   batchSysSel.innerHTML =
@@ -1421,10 +1462,10 @@ function openDetailDialog(cardId) {
 
   document.getElementById("edit-name").value = card.displayName || "";
   document.getElementById("edit-kind").value = card.kind || "character";
-  document.getElementById("edit-system").value = card.system || "";
+  populateSystemSelect(document.getElementById("edit-system"), card.system || "", false);
   document.getElementById("edit-ripped").checked = Boolean(card.ripped);
   document.getElementById("edit-starred").checked = Boolean(card.starred);
-  renderDetailTagEditor(card.kind || "character", card.tags || []);
+  renderDetailTagEditor(card.kind || "character", card.tags || [], card.system || "");
   document.getElementById("edit-note").value = card.note || "";
 
   state.draftHistory = (card.history || []).map((h) => ({ ...h }));
@@ -2258,7 +2299,7 @@ function bindEvents() {
   document.getElementById("btn-batch-tag").addEventListener("click", () => {
     if (state.selectedIds.size === 0) return;
     document.getElementById("batch-tag-input").value = "";
-    renderBatchCommonTags(getTagScope(state.filterKind));
+    renderBatchCommonTags(getTagScope(state.filterKind, state.filterSystem || ""));
     document.getElementById("batch-tag-dialog").showModal();
   });
 
@@ -2285,8 +2326,8 @@ function bindEvents() {
   const btnAddSidebarCommonTag = document.getElementById("btn-add-common-tag");
   if (btnAddSidebarCommonTag) {
     btnAddSidebarCommonTag.addEventListener("click", async () => {
-      const scope = getTagScope(state.filterKind);
-      const label = TAG_SCOPE_LABELS[scope] || "当前分类";
+      const scope = getTagScope(state.filterKind, state.filterSystem || "");
+      const label = getTagScopeLabel(scope);
       const val = window.prompt(`为「${label}」添加常用标签（可用逗号一次添加多个）：`);
       if (!val || !val.trim()) return;
       const added = val.split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean);
@@ -2305,7 +2346,7 @@ function bindEvents() {
     btnDetailAddCommonTag.addEventListener("click", async () => {
       const picker = document.getElementById("detail-common-tags");
       const scope = (picker && picker.dataset.scope) || "character";
-      const label = TAG_SCOPE_LABELS[scope] || "当前分类";
+      const label = getTagScopeLabel(scope);
       const val = window.prompt(`为「${label}」新增常用标签（同时自动勾选到当前条目）：`);
       if (!val || !val.trim()) return;
       const added = val.split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean);
@@ -2314,17 +2355,183 @@ function bindEvents() {
       const curCommon = getCommonTagsForScope(scope);
       const ok = await saveCommonTagsForScope(scope, [...curCommon, ...added]);
       if (ok) {
-        renderDetailTagEditor(scope, [...curSelected, ...added]);
+        const curKind = document.getElementById("edit-kind").value || "character";
+        const curSys = document.getElementById("edit-system").value || "";
+        renderDetailTagEditor(curKind, [...curSelected, ...added], curSys);
         showToast(`已新增${label}常用标签：${added.join("、")}`);
       }
     });
   }
 
+  async function handleCustomSystemSelect(selEl, onAfter) {
+    if (!selEl) return;
+    if (selEl.value === "__custom_sys__") {
+      const name = window.prompt("请输入新规则名称（如 无限、克苏鲁、克苏鲁2020）：");
+      if (name && name.trim()) {
+        const clean = name.trim();
+        const r = await api().add_custom_system(clean);
+        if (r && r.ok) state.library = r.library;
+        populateSystemSelect(selEl, clean, selEl.id === "new-log-system");
+      } else {
+        selEl.value = selEl.dataset.prevVal || "";
+      }
+    }
+    selEl.dataset.prevVal = selEl.value;
+    if (onAfter) onAfter();
+  }
+
   const editKindSel = document.getElementById("edit-kind");
+  const editSysSel = document.getElementById("edit-system");
+  const newLogSysSel = document.getElementById("new-log-system");
   if (editKindSel) {
     editKindSel.addEventListener("change", () => {
       const curSelected = getDetailSelectedTags();
-      renderDetailTagEditor(editKindSel.value || "character", curSelected);
+      renderDetailTagEditor(editKindSel.value || "character", curSelected, editSysSel ? editSysSel.value : "");
+    });
+  }
+  if (editSysSel) {
+    editSysSel.addEventListener("change", () => {
+      handleCustomSystemSelect(editSysSel, () => {
+        const curSelected = getDetailSelectedTags();
+        const activeCard = state.library.cards.find((c) => c.id === state.activeCardId);
+        const k = (activeCard && activeCard.kind) || (editKindSel ? editKindSel.value : "character");
+        renderDetailTagEditor(k, curSelected, editSysSel.value || "");
+      });
+    });
+  }
+  if (newLogSysSel) {
+    newLogSysSel.addEventListener("change", () => handleCustomSystemSelect(newLogSysSel));
+  }
+
+  // Duplicate Finder Modal
+  let dupData = { exactGroups: [], similarGroups: [] };
+  let dupTab = "exact";
+  const dupSelected = new Set();
+
+  function updateDupDeleteBtn() {
+    const info = document.getElementById("dup-selected-info");
+    const delBtn = document.getElementById("btn-dup-delete");
+    if (info) info.textContent = `已勾选 ${dupSelected.size} 项（移入回收站，安全可找回）`;
+    if (delBtn) delBtn.disabled = dupSelected.size === 0;
+  }
+
+  function renderDupBody() {
+    const body = document.getElementById("dup-body");
+    if (!body) return;
+    const groups = dupTab === "exact" ? dupData.exactGroups || [] : dupData.similarGroups || [];
+    if (!groups.length) {
+      body.innerHTML = `<div class="mono-sub" style="text-align:center;padding:32px 0">🎉 当前分类下没有检测到重复卡片，档案馆非常整洁！</div>`;
+      updateDupDeleteBtn();
+      return;
+    }
+    body.innerHTML = groups
+      .map(
+        (g) => `<div class="dup-group">
+          <div class="dup-group-head">
+            <span>${escapeHtml(g.label)}</span>
+            <span class="mono-sub">${g.items.length} 份</span>
+          </div>
+          ${g.items
+            .map((it) => {
+              const checked = dupSelected.has(it.id);
+              const dt = it.mtime ? new Date(it.mtime * 1000).toLocaleString("zh-CN", { hour12: false }) : "";
+              const sz = it.size >= 1048576 ? `${(it.size / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(it.size / 1024))} KB`;
+              return `<div class="dup-item-row">
+                <input type="checkbox" data-dup-chk="${escapeHtml(it.id)}"${checked ? " checked" : ""} />
+                <div class="dup-item-main">
+                  <div class="dup-item-name" title="${escapeHtml(it.fileName)}">${escapeHtml(it.fileName)}</div>
+                  <div class="dup-item-meta">${escapeHtml(KIND_LABELS[it.kind] || it.kind)} · ${escapeHtml(it.system)} · ${sz}${dt ? ` · ${dt}` : ""}</div>
+                </div>
+                ${it.recommended ? `<span class="dup-keep-badge">⭐ 推荐保留</span>` : ""}
+                <button type="button" class="btn small ghost" data-dup-open="${escapeHtml(it.id)}">打开</button>
+              </div>`;
+            })
+            .join("")}
+        </div>`
+      )
+      .join("");
+
+    body.querySelectorAll("[data-dup-chk]").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        if (chk.checked) dupSelected.add(chk.dataset.dupChk);
+        else dupSelected.delete(chk.dataset.dupChk);
+        updateDupDeleteBtn();
+      });
+    });
+    body.querySelectorAll("[data-dup-open]").forEach((btn) => {
+      btn.addEventListener("click", () => handleOpenFile(btn.dataset.dupOpen));
+    });
+    updateDupDeleteBtn();
+  }
+
+  async function openDuplicatesDialog() {
+    const dlg = document.getElementById("duplicates-dialog");
+    const sumEl = document.getElementById("dup-summary");
+    const body = document.getElementById("dup-body");
+    if (!dlg) return;
+    dupSelected.clear();
+    dupTab = "exact";
+    document.querySelectorAll("[data-dup-tab]").forEach((b) => b.classList.toggle("active", b.dataset.dupTab === "exact"));
+    if (sumEl) sumEl.textContent = "正在计算文件哈希并比对同名版本…";
+    if (body) body.innerHTML = `<div class="mono-sub" style="text-align:center;padding:32px 0">正在扫描全库文件…</div>`;
+    if (!dlg.open) dlg.showModal();
+
+    const res = await api().find_duplicates();
+    if (!res || !res.ok) {
+      if (body) body.innerHTML = `<div class="mono-sub" style="text-align:center;padding:24px">${escapeHtml((res && res.error) || "查重失败")}</div>`;
+      return;
+    }
+    dupData = res;
+    // Pre-select non-recommended exact duplicates for 1-click cleanup
+    (res.exactGroups || []).forEach((g) => {
+      g.items.forEach((it) => {
+        if (!it.recommended) dupSelected.add(it.id);
+      });
+    });
+    const exCnt = (res.exactGroups || []).length;
+    const simCnt = (res.similarGroups || []).length;
+    document.getElementById("dup-exact-cnt").textContent = String(exCnt);
+    document.getElementById("dup-sim-cnt").textContent = String(simCnt);
+    if (sumEl) sumEl.textContent = `已扫描 ${res.scannedCount} 份文件 · 发现 ${exCnt} 组完全相同，${simCnt} 组同名多版本`;
+    if (exCnt === 0 && simCnt > 0) {
+      dupTab = "similar";
+      document.querySelectorAll("[data-dup-tab]").forEach((b) => b.classList.toggle("active", b.dataset.dupTab === "similar"));
+    }
+    renderDupBody();
+  }
+
+  document.querySelectorAll("[data-dup-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      dupTab = btn.dataset.dupTab;
+      document.querySelectorAll("[data-dup-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderDupBody();
+    });
+  });
+  const btnFindDups = document.getElementById("btn-find-duplicates");
+  if (btnFindDups) {
+    btnFindDups.addEventListener("click", () => {
+      const setDlg = document.getElementById("settings-dialog");
+      if (setDlg && setDlg.open) setDlg.close();
+      openDuplicatesDialog();
+    });
+  }
+  const btnDupDel = document.getElementById("btn-dup-delete");
+  if (btnDupDel) {
+    btnDupDel.addEventListener("click", async () => {
+      const ids = Array.from(dupSelected);
+      if (!ids.length) return;
+      if (!window.confirm(`确定将勾选的 ${ids.length} 份重复文件移入 Windows 回收站吗？`)) return;
+      btnDupDel.disabled = true;
+      const res = await api().delete_files(ids);
+      btnDupDel.disabled = false;
+      if (res && res.ok) {
+        state.library = res.library;
+        renderAll();
+        showToast(`已将 ${ids.length} 份重复文件移入回收站`);
+        await openDuplicatesDialog();
+      } else {
+        showToast((res && res.error) || "清理失败", true);
+      }
     });
   }
 

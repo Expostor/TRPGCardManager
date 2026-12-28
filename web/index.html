@@ -283,8 +283,7 @@
           <div class="form-row two-col">
             <label>
               <span>所属规则</span>
-              <input type="text" id="edit-system" list="systems-datalist" placeholder="如 COC、红心杯、无限…" />
-              <datalist id="systems-datalist"></datalist>
+              <select id="edit-system"></select>
             </label>
             <label class="checkbox-field" id="field-edit-ripped">
               <span>撕卡标注</span>
@@ -469,7 +468,7 @@
         </label>
         <label>
           <span>所属规则（可选）</span>
-          <input type="text" id="new-log-system" list="systems-datalist" placeholder="如 COC、红心杯" />
+          <select id="new-log-system"></select>
         </label>
       </div>
       <div class="form-row">
@@ -790,12 +789,13 @@
         <span class="field-label">数据与缓存维护</span>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="btn small ghost" data-open-dir="data">📂 打开数据目录 (data/)</button>
+          <button type="button" class="btn small ghost" id="btn-find-duplicates">🔍 查重整理</button>
           <button type="button" class="btn small ghost" id="btn-clear-cache">🧹 清空缓存并重扫</button>
           <button type="button" class="btn small ghost" id="btn-reset-achievements">🏆 重新计算成就</button>
           <button type="button" class="btn small ghost" id="btn-export-backup">💾 导出档案备份</button>
           <button type="button" class="btn small ghost" id="btn-import-backup">📂 从备份还原</button>
           <button type="button" class="btn small ghost" id="btn-open-onboarding">📖 查看新手教程</button>
-          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.7.1</span>)</button>
+          <button type="button" class="btn small ghost" id="btn-check-updates">🔄 检查更新 (<span id="app-version-label">v1.8.0</span>)</button>
         </div>
       </div>
 
@@ -913,6 +913,28 @@
         <button type="submit" class="btn primary">添加标签</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Duplicates Finder Dialog -->
+  <dialog id="duplicates-dialog" class="modal wide-modal" closedby="any" aria-labelledby="dup-title">
+    <div class="modal-header">
+      <div class="modal-title-wrap">
+        <h2 id="dup-title">🔍 重复卡片检测与整理</h2>
+        <span class="mono-sub" id="dup-summary">正在扫描文件哈希与同名版本…</span>
+      </div>
+      <button class="close-btn" data-close-dialog="duplicates-dialog" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-tabs" role="tablist" aria-label="重复类型">
+      <button type="button" class="tab-btn active" data-dup-tab="exact">🔴 完全相同 (<span id="dup-exact-cnt">0</span>)</button>
+      <button type="button" class="tab-btn" data-dup-tab="similar">🟡 同名 / 多版本疑似重复 (<span id="dup-sim-cnt">0</span>)</button>
+    </div>
+    <div class="dup-body modal-pad" id="dup-body"></div>
+    <div class="modal-footer png-preview-footer">
+      <span class="mono-sub" id="dup-selected-info">已勾选 0 项（移入回收站，安全可找回）</span>
+      <div class="spacer"></div>
+      <button type="button" class="btn ghost" data-close-dialog="duplicates-dialog">关闭</button>
+      <button type="button" class="btn danger-text" id="btn-dup-delete" disabled>🗑️ 将所选移入回收站</button>
+    </div>
   </dialog>
 
   <!-- PNG Export Preview Dialog -->

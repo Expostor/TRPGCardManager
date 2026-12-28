@@ -1907,6 +1907,125 @@ class DesktopApi:
             self.store.update_config({"customSystems": cur})
         return {"ok": True, "library": self.get_library()}
 
+    def find_duplicates(self) -> dict[str, Any]:
+        import re as _re
+
+        lib = scan_library(self.store)
+        cards = lib.get("cards") or []
+
+        # 1. Exact duplicates by file size -> SHA-256
+        by_size: dict[int, list[tuple[dict[str, Any], Path]]] = {}
+        resolved_all: list[tuple[dict[str, Any], Path]] = []
+        for c in cards:
+            _, fpath, _ = _resolve_card_file(self.store, c["id"])
+            if not fpath or not fpath.is_file():
+                continue
+            resolved_all.append((c, fpath))
+            sz = int(c.get("size") or fpath.stat().st_size)
+            by_size.setdefault(sz, []).append((c, fpath))
+
+        by_hash: dict[str, list[dict[str, Any]]] = {}
+        for sz, group in by_size.items():
+            if len(group) < 2:
+                continue
+            for c, fpath in group:
+                try:
+                    h = hashlib.sha256()
+                    with fpath.open("rb") as fp:
+                        for chunk in iter(lambda: fp.read(256 * 1024), b""):
+                            h.update(chunk)
+                    digest = h.hexdigest()
+                    by_hash.setdefault(digest, []).append(c)
+                except Exception:
+                    continue
+
+        exact_groups: list[dict[str, Any]] = []
+        exact_id_to_group: dict[str, str] = {}
+        for digest, items in by_hash.items():
+            if len(items) < 2:
+                continue
+            items.sort(key=lambda x: (1 if x.get("starred") else 0, float(x.get("mtime") or 0), int(x.get("size") or 0)), reverse=True)
+            for idx, it in enumerate(items):
+                exact_id_to_group[it["id"]] = digest
+            exact_groups.append({
+                "key": digest[:12],
+                "label": items[0].get("displayName") or items[0].get("fileName"),
+                "items": [
+                    {
+                        "id": it["id"],
+                        "displayName": it.get("displayName") or it.get("fileName"),
+                        "fileName": it.get("fileName"),
+                        "system": it.get("system") or "",
+                        "kind": it.get("kind") or "",
+                        "size": int(it.get("size") or 0),
+                        "mtime": float(it.get("mtime") or 0),
+                        "starred": bool(it.get("starred")),
+                        "recommended": idx == 0,
+                    }
+                    for idx, it in enumerate(items)
+                ],
+            })
+        exact_groups.sort(key=lambda g: len(g["items"]), reverse=True)
+
+        # 2. Similar / multi-version duplicates by normalized name + system + kind
+        def _norm_dup_name(c: dict[str, Any]) -> str:
+            raw = str((c.get("parsed") or {}).get("name") or c.get("displayName") or Path(c.get("fileName") or "").stem)
+            s = raw.strip().lower()
+            # Strip rule prefixes
+            s = _re.sub(r"^(coc7?|dnd|pf|红心杯|空想杯|胜率杯|无限|最终物语|赛博朋克|战锤)[—\-_\s]+", "", s)
+            s = _re.sub(r"^(从者|御主|角色空白卡|人物卡|角色卡|空白卡|白卡)[—\-_\s]*", "", s)
+            # Strip bracketed version notes & trailing copy markers
+            s = _re.sub(r"[（(【\[][^）)】\]]*[）)】\]]", "", s)
+            s = _re.sub(r"(一审调|一审平衡|一审|二审|三审|终版|新版|改|副本|pl空白|空白|未处理|copy|\d+)$", "", s.strip())
+            s = _re.sub(r"[\s\-_—·・.]+", "", s)
+            return s
+
+        sim_buckets: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for c, _ in resolved_all:
+            if c.get("kind") == "template":
+                continue
+            norm = _norm_dup_name(c)
+            if len(norm) < 2:
+                continue
+            key = (str(c.get("kind") or ""), str(c.get("system") or ""), norm)
+            sim_buckets.setdefault(key, []).append(c)
+
+        similar_groups: list[dict[str, Any]] = []
+        for (kind, sys_name, norm), items in sim_buckets.items():
+            if len(items) < 2:
+                continue
+            # Skip if every item in this group is already in the exact same SHA-256 group
+            exact_tags = {exact_id_to_group.get(it["id"]) for it in items}
+            if len(exact_tags) == 1 and next(iter(exact_tags)) is not None:
+                continue
+            items.sort(key=lambda x: (1 if x.get("starred") else 0, float(x.get("mtime") or 0), int(x.get("size") or 0)), reverse=True)
+            similar_groups.append({
+                "key": f"{kind}:{sys_name}:{norm}",
+                "label": f"{items[0].get('displayName') or norm}（{sys_name}）",
+                "items": [
+                    {
+                        "id": it["id"],
+                        "displayName": it.get("displayName") or it.get("fileName"),
+                        "fileName": it.get("fileName"),
+                        "system": it.get("system") or "",
+                        "kind": it.get("kind") or "",
+                        "size": int(it.get("size") or 0),
+                        "mtime": float(it.get("mtime") or 0),
+                        "starred": bool(it.get("starred")),
+                        "recommended": idx == 0,
+                    }
+                    for idx, it in enumerate(items)
+                ],
+            })
+        similar_groups.sort(key=lambda g: len(g["items"]), reverse=True)
+
+        return {
+            "ok": True,
+            "exactGroups": exact_groups,
+            "similarGroups": similar_groups,
+            "scannedCount": len(resolved_all),
+        }
+
 
 def main() -> None:
     try:
